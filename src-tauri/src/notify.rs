@@ -13,6 +13,7 @@ pub fn watcher(account: u8) -> impl Fn(WebviewWindow<Wry>, String) + Send + 'sta
     move |window, title| {
         // Instagram alternates the title with other text, so only a number changes the count.
         let Some(count) = unread(&title) else { return };
+        let _ = window.set_badge_count(if count > 0 { Some(count as i64) } else { None });
         if count > last.swap(count, Ordering::Relaxed) {
             let result = window
                 .app_handle()

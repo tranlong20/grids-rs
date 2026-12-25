@@ -438,6 +438,13 @@
     margin:0;font-size:13.5px;line-height:1.6;color:var(--gv-text-2);
     white-space:pre-wrap;overflow-wrap:anywhere;
   }
+  .gv-modal-comments{
+    display:flex;flex-direction:column;gap:10px;
+    padding-top:12px;border-top:1px solid var(--gv-hairline);
+  }
+  .gv-modal-comment{font-size:13px;line-height:1.45;color:var(--gv-text-2);overflow-wrap:anywhere}
+  .gv-modal-comment b{color:var(--gv-text);font-weight:600;margin-right:6px}
+  .gv-modal-comment .gv-time{margin-left:6px;font-size:11px}
   .gv-modal-foot{
     display:flex;flex-direction:column;gap:10px;
     padding:12px 16px 14px;border-top:1px solid var(--gv-hairline);
@@ -812,6 +819,19 @@
     if (item.info?.caption) body.appendChild(el('p', 'gv-modal-caption', item.info.caption));
     else body.appendChild(el('span', 'gv-empty-meta', 'Không có chú thích cho bài viết này'));
 
+    const liveComments = readComments(findArticleFor(item), item.info?.author, item.info?.caption);
+    if (liveComments.length) {
+      const list = el('div', 'gv-modal-comments');
+      for (const c of liveComments) {
+        const row = el('div', 'gv-modal-comment');
+        if (c.author) row.appendChild(el('b', '', c.author));
+        row.appendChild(document.createTextNode(c.text));
+        if (c.time) row.appendChild(el('span', 'gv-time', c.time));
+        list.appendChild(row);
+      }
+      body.appendChild(list);
+    }
+
     const foot = el('div', 'gv-modal-foot');
     const actBar = el('div', 'gv-modal-actions-bar');
     const leftActs = el('div', 'gv-actions-left');
@@ -927,52 +947,154 @@
     return null;
   };
 
-  const ACTION_SELECTORS = {
-    like: 'svg[aria-label="Like"], svg[aria-label="Unlike"], svg[aria-label="Thích"], svg[aria-label="Bỏ thích"]',
-    comment: 'svg[aria-label="Comment"], svg[aria-label="Bình luận"]',
-    share: 'svg[aria-label="Share Post"], svg[aria-label="Share"], svg[aria-label="Chia sẻ bài viết"], svg[aria-label="Chia sẻ"]',
-    repost: 'svg[aria-label="Repost"], svg[aria-label="Đăng lại"]',
-    save: 'svg[aria-label="Save"], svg[aria-label="Remove"], svg[aria-label="Lưu"], svg[aria-label="Gỡ"], svg[aria-label="Bỏ lưu"]',
+  const ACTION_PATTERNS = {
+    like: /\b(like|unlike)\b|thích|bỏ thích|yêu thích/i,
+    comment: /\bcomment\b|bình luận|trả lời/i,
+    share: /\bshare\b|chia sẻ|gửi/i,
+    repost: /\brepost\b|đăng lại/i,
+    save: /\b(save|saved|unsave|remove)\b|lưu|gỡ|bỏ lưu/i,
+  };
+
+  const labelOfControl = (elNode) => {
+    if (!elNode) return '';
+    const svg = elNode.matches('svg') ? elNode : elNode.querySelector('svg');
+    const title = svg?.querySelector('title')?.textContent || '';
+    const aria = [
+      elNode.getAttribute?.('aria-label') || '',
+      svg?.getAttribute?.('aria-label') || '',
+      title,
+    ].filter(Boolean).join(' ');
+    return aria.trim();
+  };
+
+  const isMainActionButton = (node) => {
+    if (!node || node.closest('header') || node.closest('form')) return false;
+    const svg = node.querySelector('svg');
+    if (!svg) return false;
+    // Ignore tiny inline hearts next to individual comments (usually 12px)
+    const w = parseFloat(svg.getAttribute('width') || svg.getBoundingClientRect?.().width || '24');
+    return !(w > 0 && w < 18);
+  };
+
+  // Finds Instagram's post action bar row (contains Like, Comment, [Repost], Share, Save).
+  const actionRowControls = (article) => {
+    if (!article) return [];
+    const sections = [...article.querySelectorAll('section')];
+    for (const sec of sections) {
+      const btns = [...sec.querySelectorAll('button, [role="button"], a[role="button"]')]
+        .filter(isMainActionButton);
+      if (btns.length >= 3 && btns.length <= 8) return btns;
+    }
+    // Fallback: locate the section containing Share/Repost and return all sibling controls in it.
+    const allBtns = [...article.querySelectorAll('button, [role="button"]')]
+      .filter(isMainActionButton);
+    const known = allBtns.find((b) => ACTION_PATTERNS.share.test(labelOfControl(b)) || ACTION_PATTERNS.repost.test(labelOfControl(b)));
+    if (known) {
+      let row = known.parentElement;
+      for (let i = 0; i < 6 && row && row !== article; i++) {
+        const group = [...row.querySelectorAll('button, [role="button"]')].filter(isMainActionButton);
+        if (group.length >= 3 && group.length <= 8) return group;
+        row = row.parentElement;
+      }
+    }
+    return [];
   };
 
   const findActionBtn = (article, kind) => {
     if (!article) return null;
-    const svg = article.querySelector(ACTION_SELECTORS[kind]);
-    return svg?.closest('button, [role="button"]') || null;
+    const controls = actionRowControls(article);
+    const pat = ACTION_PATTERNS[kind];
+
+    // Pass 1: match aria-label / SVG <title> inside the action bar row (case-insensitive, EN + VI)
+    const byLabelInRow = controls.find((b) => pat.test(labelOfControl(b)));
+    if (byLabelInRow) return byLabelInRow;
+
+    // Pass 2: match anywhere inside article (excluding comment mini-icons & header)
+    const allBtns = [...article.querySelectorAll('button, [role="button"]')].filter(isMainActionButton);
+    const byLabel = allBtns.find((b) => pat.test(labelOfControl(b)));
+    if (byLabel) return byLabel;
+
+    // Pass 3: positional fallback inside the action bar (Like=0, Comment=1, Save=last)
+    if (controls.length >= 3) {
+      if (kind === 'like') return controls[0];
+      if (kind === 'comment') return controls[1];
+      if (kind === 'save') return controls[controls.length - 1];
+    }
+    return null;
   };
 
-  const countBeside = (article, selector) => {
-    if (!article) return '';
-    const svg = article.querySelector(selector);
-    if (!svg) return '';
-    const btn = svg.closest('button, [role="button"]');
+  const countFromBtn = (btn) => {
+    if (!btn) return '';
+    // Check inline numeric text on button, its next sibling, or its parent wrapper (e.g. "♡ 16").
     const pool = [
-      btn?.textContent,
-      btn?.nextElementSibling?.textContent,
-      btn?.parentElement?.nextElementSibling?.textContent,
-      btn?.parentElement?.textContent,
+      btn.textContent,
+      btn.nextElementSibling?.textContent,
+      btn.parentElement?.nextElementSibling?.textContent,
+      btn.parentElement?.textContent,
+      labelOfControl(btn),
     ];
     for (const raw of pool) {
       if (!raw) continue;
-      const m = raw.trim().match(/^(\d[\d.,]*\s*(?:K|M|N|Tr)?)$/i);
-      if (m) return m[1].trim();
+      const clean = raw.trim();
+      const exact = clean.match(/^(\d[\d.,]*\s*(?:K|M|N|Tr)?)$/i);
+      if (exact) return exact[1].trim();
+      const embedded = clean.match(/(\d[\d.,]*\s*(?:K|M|N|Tr)?)\s*(?:lượt thích|likes?|bình luận|comments?)/i);
+      if (embedded) return embedded[1].trim();
     }
     return '';
   };
 
   const readPostState = (article) => {
     if (!article) return { liked: false, saved: false, hasRepost: false, likes: '', comments: '', reposts: '', shares: '' };
-    const liked = Boolean(article.querySelector('svg[aria-label="Unlike"], svg[aria-label="Bỏ thích"]'));
-    const saved = Boolean(article.querySelector('svg[aria-label="Remove"], svg[aria-label="Gỡ"], svg[aria-label="Bỏ lưu"]'));
-    const hasRepost = Boolean(article.querySelector(ACTION_SELECTORS.repost));
-    const likes = countBeside(article, ACTION_SELECTORS.like)
+    const likeBtn = findActionBtn(article, 'like');
+    const commentBtn = findActionBtn(article, 'comment');
+    const shareBtn = findActionBtn(article, 'share');
+    const repostBtn = [...article.querySelectorAll('button, [role="button"]')]
+      .filter(isMainActionButton)
+      .find((b) => ACTION_PATTERNS.repost.test(labelOfControl(b)));
+    const saveBtn = findActionBtn(article, 'save');
+
+    const likeLbl = labelOfControl(likeBtn);
+    const saveLbl = labelOfControl(saveBtn);
+    const liked = /\bunlike\b|bỏ thích/i.test(likeLbl)
+      || Boolean(likeBtn?.querySelector('svg[fill="#ff3040"], svg[fill="rgb(255, 48, 64)"]'));
+    const saved = /\b(remove|unsave|saved)\b|gỡ|bỏ lưu/i.test(saveLbl);
+    const hasRepost = Boolean(repostBtn);
+
+    const likes = countFromBtn(likeBtn)
       || article.querySelector('a[href*="/liked_by/"] span')?.textContent?.match(/\d[\d.,]*\s*(?:K|M|N|Tr)?/i)?.[0] || '';
-    const comments = countBeside(article, ACTION_SELECTORS.comment)
+    const comments = countFromBtn(commentBtn)
       || [...article.querySelectorAll('a[href*="/comments/"]')]
         .map((a) => a.textContent.match(/\d[\d.,]*/)?.[0]).find(Boolean) || '';
-    const reposts = countBeside(article, ACTION_SELECTORS.repost);
-    const shares = countBeside(article, ACTION_SELECTORS.share);
-    return { liked, saved, hasRepost, likes: likes.trim(), comments: comments.trim(), reposts: reposts.trim(), shares: shares.trim() };
+    const reposts = countFromBtn(repostBtn);
+    const shares = countFromBtn(shareBtn);
+    return {
+      liked, saved, hasRepost,
+      likes: likes.trim(), comments: comments.trim(),
+      reposts: reposts.trim(), shares: shares.trim(),
+    };
+  };
+
+  const readComments = (article, postAuthor, postCaption) => {
+    if (!article) return [];
+    const out = [];
+    const seenTexts = new Set();
+    for (const ul of article.querySelectorAll('ul li')) {
+      const userLink = [...ul.querySelectorAll('a[href]')].find((a) => userFrom(a) && !RESERVED.includes(userFrom(a).toLowerCase()));
+      const author = userFrom(userLink);
+      const span = [...ul.querySelectorAll('span[dir="auto"], span')]
+        .map((s) => s.textContent.trim())
+        .filter((t) => t.length > 0 && t !== author && !/^\d+\s*(?:giờ|phút|ngày|tuần|giây|[hmwd])$/i.test(t) && !/^(Trả lời|Reply|Xem bản dịch)$/i.test(t))
+        .sort((a, b) => b.length - a.length)[0];
+      if (!span || span === postCaption || (postAuthor === author && postCaption && postCaption.startsWith(span.slice(0, 20)))) continue;
+      const key = `${author}:${span}`;
+      if (seenTexts.has(key)) continue;
+      seenTexts.add(key);
+      const time = ul.querySelector('time')?.textContent?.trim() || '';
+      out.push({ author, text: span, time });
+      if (out.length >= 12) break;
+    }
+    return out;
   };
 
   const copyPostLink = (link) => {
@@ -1029,7 +1151,7 @@
     const article = findArticleFor(item);
     const ctrl = findActionBtn(article, kind);
     if (!ctrl) {
-      toast(kind === 'like' ? 'Bài đã trôi khỏi trang, mở modal để xem chi tiết' : 'Bài đã trôi khỏi trang, mở modal để xem chi tiết');
+      toast('Không tìm thấy nút tương tác trên bài gốc, bấm "Xem chi tiết & bình luận"');
       if (idx >= 0 && !viewer) showViewer(idx, false);
       return;
     }
@@ -1884,6 +2006,7 @@
       `nút thích DOM: ${items.filter((i) => findActionBtn(findArticleFor(i), 'like')).length}/${items.length}`,
       `nút lưu DOM: ${items.filter((i) => findActionBtn(findArticleFor(i), 'save')).length}/${items.length}`,
       `ô bình luận DOM: ${items.filter((i) => findArticleFor(i)?.querySelector('textarea')).length}/${items.length}`,
+      `nhãn nút bài đầu: ${actionRowControls(articles[0]).map((b) => labelOfControl(b) || '?').join(' | ') || 'không có'}`,
       `cuộn lưới: ${gridLayer ? `${gridLayer.scrollHeight}/${gridLayer.clientHeight}` : 'n/a'}`,
     ].join('\n');
     const box = el('div', 'gv-modal');

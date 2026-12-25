@@ -127,21 +127,11 @@
   body.gv-post-detail.gv-dark-bg{
     background:#0c0e12 !important;
   }
-  body.gv-post-detail [role="navigation"],
-  body.gv-post-detail nav{
+  .gv-ig-hide{
     display:none !important;
   }
   body.gv-post-detail main{
     margin-left:auto !important;margin-right:auto !important;
-    max-width:1040px !important;padding:12px 16px 40px !important;
-  }
-  body.gv-post-detail div[style*="bottom: 24px"],
-  body.gv-post-detail div[style*="bottom: 0px"][style*="right: 0px"]{
-    display:none !important;
-  }
-  body.gv-post-detail [aria-label="Tin nhắn"],
-  body.gv-post-detail [aria-label="Messages"]{
-    display:none !important;
   }
 
   /* Floating Grids-style Search Popover */
@@ -2121,11 +2111,49 @@
     } catch { return false; }
   };
 
+  const clearIgChromeHide = () => {
+    for (const node of document.querySelectorAll('.gv-ig-hide')) {
+      node.classList.remove('gv-ig-hide');
+    }
+  };
+
+  // Safely hides Instagram's redundant left sidebar & floating DM pill on /p/<code>/ without touching .gv-shell.
+  const hideIgChromeOnPost = () => {
+    const insideOurs = (n) => shell?.contains(n) || gridLayer?.contains(n);
+    const navIcons = document.querySelectorAll(
+      'svg[aria-label="Home"], svg[aria-label="Trang chủ"], svg[aria-label="Instagram"]'
+    );
+    for (const svg of navIcons) {
+      if (insideOurs(svg)) continue;
+      let cur = svg.parentElement;
+      for (let i = 0; i < 12 && cur && cur !== document.body; i++) {
+        const cs = getComputedStyle(cur);
+        const r = cur.getBoundingClientRect();
+        if (cs.position === 'fixed' && r.left <= 4 && r.width > 40 && r.width <= 360 && r.height > 300) {
+          cur.classList.add('gv-ig-hide');
+          break;
+        }
+        cur = cur.parentElement;
+      }
+    }
+    for (const elNode of document.querySelectorAll('div[role="button"], button')) {
+      if (insideOurs(elNode)) continue;
+      const txt = elNode.textContent?.trim() || '';
+      if (/^(Tin nhắn|Messages)$/i.test(txt)) {
+        const r = elNode.getBoundingClientRect();
+        if (r.right > innerWidth - 160 && r.bottom > innerHeight - 160 && r.width < 320) {
+          elNode.classList.add('gv-ig-hide');
+        }
+      }
+    }
+  };
+
   const setShellMode = (nextMode) => {
     if (nextMode === 'none') {
       clearInterval(timer);
       timer = null;
       hideViewer();
+      clearIgChromeHide();
       gridLayer?.remove();
       gridLayer = grid = tray = contextBar = moreBtn = null;
       shell?.remove();
@@ -2148,6 +2176,12 @@
     document.body.classList.toggle('gv-page-stories', nextMode === 'page' && isStory);
     document.body.classList.toggle('gv-post-detail', nextMode === 'page' && isPostDetail);
     document.body.classList.toggle('gv-dark-bg', nextMode === 'page' && isPostDetail && !useLightBar);
+    if (nextMode === 'page' && isPostDetail) {
+      hideIgChromeOnPost();
+      setTimeout(hideIgChromeOnPost, 500);
+    } else {
+      clearIgChromeHide();
+    }
     syncActiveNav();
     syncToggleBtn();
 

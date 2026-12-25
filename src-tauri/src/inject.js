@@ -17,9 +17,11 @@
   let countEl = null;
   let moreBtn = null;
   let toggleBtn = null;
+  let pauseBtn = null;
   let segWrap = null;
   let zoomWrap = null;
   let timer = null;
+  let saveTimer = null;
   let styled = false;
   let shellMode = 'none'; // 'grid' | 'page' | 'none'
   let lastPath = location.pathname;
@@ -30,7 +32,10 @@
   let stallCount = 0;
   let loadingMore = false;
   let reportedUser = '';
+  let paused = false;
+  try { paused = sessionStorage.getItem('gridview-paused') === '1'; } catch {}
   const MAX_AUTO_STALLS = 8;
+  const MAX_CACHE_ITEMS = 120;
 
   let dark = true;
   try { dark = localStorage.getItem('gridview-theme') !== 'light'; } catch {}
@@ -181,6 +186,15 @@
   .gv-vars .gv-btn-soft:hover{background:var(--gv-chip-hover);color:var(--gv-text)}
   .gv-vars .gv-btn-create{color:var(--gv-accent-text)}
   .gv-vars .gv-btn-create:hover{background:var(--gv-accent-soft);color:var(--gv-accent-text)}
+  .gv-vars .gv-btn-paused{
+    background:color-mix(in srgb,var(--gv-comp) 18%,transparent);
+    border-color:color-mix(in srgb,var(--gv-comp) 42%,transparent);
+    color:var(--gv-comp);
+  }
+  .gv-vars .gv-btn-paused:hover{
+    background:color-mix(in srgb,var(--gv-comp) 26%,transparent);
+    color:var(--gv-comp);
+  }
   .gv-bar .gv-nav-active{
     background:var(--gv-accent-soft);
     color:var(--gv-accent-text);
@@ -372,40 +386,91 @@
   }
   .gv-empty-state strong{font-size:14px;font-weight:500;color:var(--gv-text-2)}
 
-  /* Lightbox viewer */
+  /* Lightbox / Post Detail Modal (Liquid Glass split card, no page jump) */
   .gv-viewer{
     position:fixed;inset:0;z-index:2147483647;
-    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;
-    padding:24px;background:var(--gv-viewer-bg);
+    display:flex;align-items:center;justify-content:center;
+    padding:28px;background:var(--gv-viewer-bg);
     backdrop-filter:blur(28px) saturate(150%);
     -webkit-backdrop-filter:blur(28px) saturate(150%);
     color:var(--gv-text);animation:gv-fade 180ms var(--gv-ease);
   }
-  .gv-viewer-head{
-    display:flex;align-items:center;gap:10px;max-width:720px;
-    padding:6px 14px;border-radius:12px;
-    background:var(--gv-glass-strong);border:1px solid var(--gv-rim);
-    box-shadow:var(--gv-specular);font-size:13px;
-  }
-  .gv-viewer-head .gv-author{font-size:13px}
-  .gv-viewer-frame{flex:1;min-height:0;width:100%;display:flex;align-items:center;justify-content:center}
-  .gv-viewer-frame img,.gv-viewer-frame video{
-    max-width:calc(100% - 64px);max-height:100%;
-    border-radius:12px;object-fit:contain;
-    box-shadow:var(--gv-shadow);border:1px solid var(--gv-hairline);
-  }
-  .gv-dock{
-    display:flex;align-items:center;gap:4px;
-    padding:6px;border-radius:16px;
-    background:var(--gv-glass-strong);
-    backdrop-filter:blur(28px) saturate(180%);
-    -webkit-backdrop-filter:blur(28px) saturate(180%);
-    border:1px solid var(--gv-rim);
+  .gv-modal-post{
+    display:grid;grid-template-columns:minmax(0,1.45fr) minmax(300px,380px);
+    width:min(1080px,100%);height:min(760px,calc(100vh - 56px));
+    overflow:hidden;border-radius:20px;
+    background:var(--gv-surface);border:1px solid var(--gv-rim);
     box-shadow:var(--gv-shadow),var(--gv-specular);
   }
-  .gv-dock button{height:34px;padding:0 12px;border-radius:10px;color:var(--gv-text)}
-  .gv-dock .gv-primary{background:var(--gv-accent);color:var(--gv-accent-ink)}
-  .gv-dock .gv-primary:hover{background:var(--gv-accent);color:var(--gv-accent-ink);opacity:.92}
+  .gv-modal-media{
+    position:relative;min-width:0;min-height:0;
+    background:#07080b;
+    display:flex;align-items:center;justify-content:center;
+  }
+  .gv-modal-media img,.gv-modal-media video{
+    width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain;display:block;
+  }
+  .gv-nav-arrow{
+    position:absolute;top:50%;transform:translateY(-50%);
+    width:36px;height:36px;padding:0;border-radius:50%;
+    background:rgba(19,22,28,.64);color:#f1f5f9;
+    backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+    border:1px solid rgba(255,255,255,.16);
+  }
+  .gv-nav-arrow:hover{background:rgba(19,22,28,.86);color:#fff}
+  .gv-nav-prev{left:12px}
+  .gv-nav-next{right:12px}
+  .gv-modal-side{
+    display:flex;flex-direction:column;min-width:0;min-height:0;
+    border-left:1px solid var(--gv-hairline);
+    background:var(--gv-surface);
+  }
+  .gv-modal-header{
+    display:flex;align-items:center;justify-content:space-between;gap:10px;
+    padding:14px 16px;border-bottom:1px solid var(--gv-hairline);
+  }
+  .gv-modal-author{display:flex;align-items:center;gap:8px;min-width:0}
+  .gv-modal-body{
+    flex:1;min-height:0;overflow:auto;
+    padding:16px;display:flex;flex-direction:column;gap:12px;
+  }
+  .gv-modal-caption{
+    margin:0;font-size:13.5px;line-height:1.6;color:var(--gv-text-2);
+    white-space:pre-wrap;overflow-wrap:anywhere;
+  }
+  .gv-modal-foot{
+    display:flex;flex-direction:column;gap:10px;
+    padding:12px 16px 14px;border-top:1px solid var(--gv-hairline);
+    background:var(--gv-surface);
+  }
+  .gv-modal-actions-bar{
+    display:flex;align-items:center;justify-content:space-between;gap:4px;
+  }
+  .gv-comment-form{
+    display:flex;align-items:center;gap:8px;
+  }
+  .gv-comment-input{
+    flex:1;min-width:0;height:36px;padding:0 12px;
+    border-radius:10px;background:var(--gv-chip);
+    border:1px solid var(--gv-hairline);outline:0;
+    font:400 13px/1.3 -apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif;
+    color:var(--gv-text);
+  }
+  .gv-comment-input:focus{border-color:var(--gv-accent)}
+  .gv-comment-input::placeholder{color:var(--gv-muted)}
+  .gv-vars .gv-comment-send{
+    height:36px;padding:0 14px;border-radius:10px;
+    background:var(--gv-accent);color:var(--gv-accent-ink);border-color:transparent;
+  }
+  .gv-vars .gv-comment-send:hover{background:var(--gv-accent);color:var(--gv-accent-ink);opacity:.92}
+  .gv-modal-sublink{
+    display:flex;align-items:center;justify-content:space-between;gap:8px;
+    font-size:12px;color:var(--gv-muted);
+  }
+  .gv-vars .gv-link-btn{
+    height:26px;padding:0 8px;border-radius:6px;font-size:12px;color:var(--gv-accent-text);
+  }
+  .gv-vars .gv-link-btn:hover{background:var(--gv-accent-soft);color:var(--gv-accent-text)}
   .gv-kbd{
     display:inline-flex;align-items:center;justify-content:center;
     font:500 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;
@@ -414,6 +479,10 @@
     padding:3px 5px;margin-left:2px;
   }
   .gv-primary .gv-kbd{color:var(--gv-accent-ink);background:rgba(0,0,0,.12);border-color:rgba(0,0,0,.12)}
+  @media (max-width:780px){
+    .gv-modal-post{grid-template-columns:1fr;grid-template-rows:minmax(220px,46%) 1fr;height:calc(100vh - 32px)}
+    .gv-modal-side{border-left:0;border-top:1px solid var(--gv-hairline)}
+  }
 
   /* Toast & Diagnose modal */
   .gv-toast{
@@ -522,6 +591,11 @@
       ['path', { d: 'm7 22-4-4 4-4' }],
       ['path', { d: 'M21 13v1a4 4 0 0 1-4 4H3' }],
     ],
+    pause: [
+      ['rect', { x: '6', y: '4', width: '4', height: '16', rx: '1' }],
+      ['rect', { x: '14', y: '4', width: '4', height: '16', rx: '1' }],
+    ],
+    play: [['polygon', { points: '6 4 20 12 6 20 6 4' }]],
   };
 
   const icon = (name, sizePx = 16, stroke = 1.65) => {
@@ -689,23 +763,20 @@
     viewer = null;
   };
 
-  const showViewer = (index) => {
-    if (!items.length || !gridLayer) return;
+  const showViewer = (index, focusComment = false) => {
+    if (!items.length) return;
     hideViewer();
     current = (index + items.length) % items.length;
     const item = items[current];
     viewer = el('div', dark ? 'gv-vars gv-viewer' : 'gv-vars gv-light gv-viewer');
     viewer.setAttribute('role', 'dialog');
     viewer.setAttribute('aria-modal', 'true');
-    viewer.onclick = (e) => { if (e.target === viewer || e.target === frame) hideViewer(); };
+    viewer.onclick = (e) => { if (e.target === viewer) hideViewer(); };
 
-    const head = el('div', 'gv-viewer-head');
-    if (item.info?.author) head.appendChild(el('span', 'gv-author', item.info.author));
-    if (item.info?.time) head.appendChild(el('span', 'gv-time', item.info.time));
-    head.appendChild(el('span', 'gv-time', `${current + 1} / ${items.length}`));
-    viewer.appendChild(head);
+    const card = el('div', 'gv-modal-post');
 
-    const frame = el('div', 'gv-viewer-frame');
+    // Left: media frame with floating prev/next controls
+    const mediaBox = el('div', 'gv-modal-media');
     if (item.isVideo && item.videoUrl) {
       const video = document.createElement('video');
       video.src = item.videoUrl;
@@ -713,54 +784,127 @@
       video.controls = true;
       video.autoplay = true;
       video.playsInline = true;
-      frame.appendChild(video);
+      mediaBox.appendChild(video);
     } else {
       const img = document.createElement('img');
       img.src = item.url;
       img.alt = item.info?.author ? `Ảnh của ${item.info.author}` : 'Ảnh Instagram';
-      frame.appendChild(img);
+      mediaBox.appendChild(img);
+    }
+    if (items.length > 1) {
+      mediaBox.append(
+        button({ iconName: 'back', cls: 'gv-nav-arrow gv-nav-prev', title: 'Ảnh trước (←)', onclick: () => showViewer(current - 1) }),
+        button({ iconName: 'next', cls: 'gv-nav-arrow gv-nav-next', title: 'Ảnh sau (→)', onclick: () => showViewer(current + 1) }),
+      );
     }
 
-    const dock = el('div', 'gv-dock');
+    // Right: author, full caption, actions, and inline comment form
+    const side = el('div', 'gv-modal-side');
+    const head = el('div', 'gv-modal-header');
+    const authorBox = el('div', 'gv-modal-author');
+    authorBox.append(
+      el('span', 'gv-author', item.info?.author ? `@${item.info.author}` : 'Instagram'),
+      el('span', 'gv-time', item.info?.time || `${current + 1} / ${items.length}`),
+    );
+    head.append(authorBox, button({ iconName: 'close', cls: 'gv-icon-btn', title: 'Đóng (Esc)', onclick: hideViewer }));
+
+    const body = el('div', 'gv-modal-body');
+    if (item.info?.caption) body.appendChild(el('p', 'gv-modal-caption', item.info.caption));
+    else body.appendChild(el('span', 'gv-empty-meta', 'Không có chú thích cho bài viết này'));
+
+    const foot = el('div', 'gv-modal-foot');
+    const actBar = el('div', 'gv-modal-actions-bar');
+    const leftActs = el('div', 'gv-actions-left');
+    const rightActs = el('div', 'gv-actions-right');
+
     const likeDock = button({
       iconName: 'notifications',
-      cls: `gv-icon-btn ${item.liked ? 'gv-act-liked' : ''}`.trim(),
+      label: item.likes || '',
+      cls: `gv-act ${item.liked ? 'gv-act-liked' : ''}`.trim(),
       title: item.liked ? 'Bỏ thích' : 'Thích bài viết',
       onclick: () => triggerPostAction(item, 'like', likeDock),
     });
-    const saveDock = button({
-      iconName: 'saved',
-      cls: `gv-icon-btn ${item.saved ? 'gv-act-saved' : ''}`.trim(),
-      title: item.saved ? 'Bỏ lưu' : 'Lưu bài viết',
-      onclick: () => triggerPostAction(item, 'save', saveDock),
+    const commentDock = button({
+      iconName: 'messages',
+      label: item.comments || '',
+      cls: 'gv-act',
+      title: 'Nhập bình luận',
+      onclick: () => commentInput.focus(),
     });
     const shareDock = button({
       iconName: 'share',
-      cls: 'gv-icon-btn',
-      title: 'Chia sẻ / sao chép liên kết',
+      label: item.shares || '',
+      cls: 'gv-act',
+      title: 'Sao chép liên kết chia sẻ',
       onclick: () => triggerPostAction(item, 'share', shareDock),
     });
-    dock.append(
-      button({ iconName: 'back', cls: 'gv-icon-btn', title: 'Ảnh trước (←)', onclick: () => showViewer(current - 1) }),
-      likeDock,
-      saveDock,
-      shareDock,
-      button({ iconName: 'download', label: 'Tải về', cls: 'gv-primary', title: 'Lưu vào Downloads', kbd: '⌘S', onclick: () => download(item.videoUrl || item.url) }),
-    );
-    if (item.link) {
-      dock.appendChild(button({ iconName: 'messages', label: 'Bình luận', title: 'Mở bài để bình luận', onclick: () => go(item.link) }));
+    leftActs.append(likeDock, commentDock, shareDock);
+    if (item.hasRepost) {
+      const repostDock = button({
+        iconName: 'repost',
+        label: item.reposts || '',
+        cls: 'gv-act',
+        title: 'Đăng lại',
+        onclick: () => triggerPostAction(item, 'repost', repostDock),
+      });
+      leftActs.appendChild(repostDock);
     }
-    dock.append(
-      button({ iconName: 'next', cls: 'gv-icon-btn', title: 'Ảnh sau (→)', onclick: () => showViewer(current + 1) }),
-      button({ iconName: 'close', cls: 'gv-icon-btn', title: 'Đóng (Esc)', onclick: hideViewer }),
-    );
 
-    viewer.append(frame, dock);
+    const saveDock = button({
+      iconName: 'saved',
+      cls: `gv-act ${item.saved ? 'gv-act-saved' : ''}`.trim(),
+      title: item.saved ? 'Bỏ lưu' : 'Lưu bài viết',
+      onclick: () => triggerPostAction(item, 'save', saveDock),
+    });
+    const dlDock = button({
+      iconName: 'download',
+      cls: 'gv-act',
+      title: 'Tải về Downloads (⌘S)',
+      onclick: () => download(item.videoUrl || item.url),
+    });
+    rightActs.append(saveDock, dlDock);
+    actBar.append(leftActs, rightActs);
+
+    // Inline comment form that posts via Instagram's own <textarea> (never jumps away)
+    const form = document.createElement('form');
+    form.className = 'gv-comment-form';
+    const commentInput = document.createElement('input');
+    commentInput.type = 'text';
+    commentInput.className = 'gv-comment-input';
+    commentInput.placeholder = 'Viết bình luận…';
+    commentInput.setAttribute('aria-label', 'Viết bình luận');
+    const sendBtn = button({ label: 'Đăng', cls: 'gv-comment-send', title: 'Gửi bình luận', onclick: () => form.requestSubmit() });
+    form.append(commentInput, sendBtn);
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const val = commentInput.value.trim();
+      if (!val) return;
+      if (submitInlineComment(item, val)) {
+        commentInput.value = '';
+        toast('Đã gửi bình luận');
+      } else {
+        toast('Bài viết đã cuộn khỏi DOM, bấm "Xem chi tiết" bên dưới');
+      }
+    };
+
+    const sub = el('div', 'gv-modal-sublink');
+    sub.appendChild(el('span', '', `${current + 1} / ${items.length}`));
+    if (item.link) {
+      sub.appendChild(button({ label: 'Xem chi tiết & bình luận', cls: 'gv-link-btn', title: 'Mở trang bài viết trong app', onclick: () => { hideViewer(); go(item.link); } }));
+    }
+
+    foot.append(actBar, form, sub);
+    side.append(head, body, foot);
+    card.append(mediaBox, side);
+    viewer.appendChild(card);
     document.body.appendChild(viewer);
+    if (focusComment) setTimeout(() => commentInput.focus(), 60);
   };
 
   addEventListener('keydown', (e) => {
     if (!viewer) return;
+    const tag = document.activeElement?.tagName;
+    if ((tag === 'INPUT' || tag === 'TEXTAREA') && e.key !== 'Escape') return;
     const action = {
       Escape: hideViewer,
       ArrowLeft: () => showViewer(current - 1),
@@ -797,16 +941,38 @@
     return svg?.closest('button, [role="button"]') || null;
   };
 
+  const countBeside = (article, selector) => {
+    if (!article) return '';
+    const svg = article.querySelector(selector);
+    if (!svg) return '';
+    const btn = svg.closest('button, [role="button"]');
+    const pool = [
+      btn?.textContent,
+      btn?.nextElementSibling?.textContent,
+      btn?.parentElement?.nextElementSibling?.textContent,
+      btn?.parentElement?.textContent,
+    ];
+    for (const raw of pool) {
+      if (!raw) continue;
+      const m = raw.trim().match(/^(\d[\d.,]*\s*(?:K|M|N|Tr)?)$/i);
+      if (m) return m[1].trim();
+    }
+    return '';
+  };
+
   const readPostState = (article) => {
-    if (!article) return { liked: false, saved: false, hasRepost: false, likes: '', comments: '' };
+    if (!article) return { liked: false, saved: false, hasRepost: false, likes: '', comments: '', reposts: '', shares: '' };
     const liked = Boolean(article.querySelector('svg[aria-label="Unlike"], svg[aria-label="Bỏ thích"]'));
     const saved = Boolean(article.querySelector('svg[aria-label="Remove"], svg[aria-label="Gỡ"], svg[aria-label="Bỏ lưu"]'));
     const hasRepost = Boolean(article.querySelector(ACTION_SELECTORS.repost));
-    const likesRaw = article.querySelector('a[href*="/liked_by/"] span, section span')?.textContent?.match(/[\d.,]+\s*(?:K|M|N|Tr)?/i)?.[0] || '';
-    const commentsRaw = [...article.querySelectorAll('a[href*="/comments/"]')]
-      .map((a) => a.textContent.match(/\d[\d.,]*/)?.[0])
-      .find(Boolean) || '';
-    return { liked, saved, hasRepost, likes: likesRaw.trim(), comments: commentsRaw.trim() };
+    const likes = countBeside(article, ACTION_SELECTORS.like)
+      || article.querySelector('a[href*="/liked_by/"] span')?.textContent?.match(/\d[\d.,]*\s*(?:K|M|N|Tr)?/i)?.[0] || '';
+    const comments = countBeside(article, ACTION_SELECTORS.comment)
+      || [...article.querySelectorAll('a[href*="/comments/"]')]
+        .map((a) => a.textContent.match(/\d[\d.,]*/)?.[0]).find(Boolean) || '';
+    const reposts = countBeside(article, ACTION_SELECTORS.repost);
+    const shares = countBeside(article, ACTION_SELECTORS.share);
+    return { liked, saved, hasRepost, likes: likes.trim(), comments: comments.trim(), reposts: reposts.trim(), shares: shares.trim() };
   };
 
   const copyPostLink = (link) => {
@@ -821,55 +987,83 @@
     }
   };
 
-  const triggerPostAction = (item, kind, btnNode) => {
+  const bumpCount = (raw, delta) => {
+    if (!raw || !/^\d+$/.test(raw)) return raw;
+    const next = Math.max(0, parseInt(raw, 10) + delta);
+    return String(next);
+  };
+
+  const submitInlineComment = (item, text) => {
     const article = findArticleFor(item);
+    const ta = article?.querySelector('textarea');
+    if (!ta) return false;
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+    if (setter) setter.call(ta, text);
+    else ta.value = text;
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    ta.dispatchEvent(new Event('change', { bubbles: true }));
+    const form = ta.closest('form');
+    const postBtn = form && [...form.querySelectorAll('button, [role="button"]')]
+      .find((b) => /^(Post|Đăng)$/i.test(b.textContent.trim()));
+    if (postBtn) {
+      setTimeout(() => postBtn.click(), 80);
+      return true;
+    }
+    if (form?.requestSubmit) {
+      setTimeout(() => form.requestSubmit(), 80);
+      return true;
+    }
+    return false;
+  };
+
+  // Keeps every action inside GridView — never jumps out to Instagram's raw web page unexpectedly.
+  const triggerPostAction = (item, kind, btnNode) => {
+    const idx = items.indexOf(item);
     if (kind === 'comment') {
-      if (item.link) return go(item.link);
-      const cBtn = findActionBtn(article, 'comment');
-      if (cBtn) { setShellMode('page'); cBtn.click(); return; }
-      return toast('Không tìm thấy phần bình luận cho bài này');
+      if (idx >= 0) showViewer(idx, true);
+      return;
     }
     if (kind === 'share') {
-      const sBtn = findActionBtn(article, 'share');
-      if (sBtn) {
-        setShellMode('page');
-        setTimeout(() => sBtn.click(), 60);
-        return;
-      }
       return copyPostLink(item.link);
     }
-    if (kind === 'repost') {
-      const rBtn = findActionBtn(article, 'repost');
-      if (rBtn) {
-        rBtn.click();
-        return toast('Đã gửi thao tác đăng lại');
-      }
-      return copyPostLink(item.link);
-    }
-
+    const article = findArticleFor(item);
     const ctrl = findActionBtn(article, kind);
     if (!ctrl) {
-      if (item.link) {
-        toast(kind === 'like' ? 'Mở bài viết để thả tim' : 'Mở bài viết để lưu');
-        return go(item.link);
-      }
-      return toast('Bài viết đã trôi khỏi DOM Instagram');
+      toast(kind === 'like' ? 'Bài đã trôi khỏi trang, mở modal để xem chi tiết' : 'Bài đã trôi khỏi trang, mở modal để xem chi tiết');
+      if (idx >= 0 && !viewer) showViewer(idx, false);
+      return;
     }
     ctrl.click();
     if (kind === 'like') {
       item.liked = !item.liked;
+      item.likes = bumpCount(item.likes, item.liked ? 1 : -1);
       const cls = 'gv-act-liked';
-      btnNode?.classList.toggle(cls, item.liked);
-      if (btnNode) btnNode.title = item.liked ? 'Bỏ thích' : 'Thích bài viết';
-      if (item.tileLikeBtn && item.tileLikeBtn !== btnNode) item.tileLikeBtn.classList.toggle(cls, item.liked);
+      const sync = (b) => {
+        if (!b) return;
+        b.classList.toggle(cls, item.liked);
+        b.title = item.liked ? 'Bỏ thích' : 'Thích bài viết';
+        const span = b.querySelector('span');
+        if (span) span.textContent = item.likes || '';
+      };
+      sync(btnNode);
+      sync(item.tileLikeBtn);
+      scheduleSave();
       toast(item.liked ? 'Đã thích bài viết' : 'Đã bỏ thích');
     } else if (kind === 'save') {
       item.saved = !item.saved;
       const cls = 'gv-act-saved';
-      btnNode?.classList.toggle(cls, item.saved);
-      if (btnNode) btnNode.title = item.saved ? 'Bỏ lưu' : 'Lưu bài viết';
-      if (item.tileSaveBtn && item.tileSaveBtn !== btnNode) item.tileSaveBtn.classList.toggle(cls, item.saved);
+      const sync = (b) => {
+        if (!b) return;
+        b.classList.toggle(cls, item.saved);
+        b.title = item.saved ? 'Bỏ lưu' : 'Lưu bài viết';
+      };
+      sync(btnNode);
+      sync(item.tileSaveBtn);
+      scheduleSave();
       toast(item.saved ? 'Đã lưu bài viết' : 'Đã bỏ lưu');
+    } else if (kind === 'repost') {
+      item.reposts = bumpCount(item.reposts, 1);
+      toast('Đã gửi thao tác đăng lại');
     }
   };
 
@@ -936,6 +1130,7 @@
     });
     const shareBtn = button({
       iconName: 'share',
+      label: item.shares || '',
       cls: 'gv-act',
       title: 'Chia sẻ / sao chép liên kết',
       onclick: () => triggerPostAction(item, 'share', shareBtn),
@@ -944,6 +1139,7 @@
     if (item.hasRepost) {
       const repostBtn = button({
         iconName: 'repost',
+        label: item.reposts || '',
         cls: 'gv-act',
         title: 'Đăng lại',
         onclick: () => triggerPostAction(item, 'repost', repostBtn),
@@ -1107,8 +1303,92 @@
     } catch {}
   };
 
+  const cacheKey = () => `gridview-cache:${location.pathname}`;
+
+  const saveSnapshot = () => {
+    if (shellMode !== 'grid' || !gridLayer) return;
+    try {
+      const payload = {
+        scrollTop: gridLayer.scrollTop,
+        stories: [...stories.entries()].slice(0, 30),
+        items: items.slice(0, MAX_CACHE_ITEMS).map((i) => ({
+          url: i.url, link: i.link, code: i.code, info: i.info,
+          isVideo: i.isVideo, videoUrl: i.videoUrl, isCarousel: i.isCarousel,
+          liked: i.liked, saved: i.saved, hasRepost: i.hasRepost,
+          likes: i.likes, comments: i.comments, reposts: i.reposts, shares: i.shares,
+        })),
+      };
+      sessionStorage.setItem(cacheKey(), JSON.stringify(payload));
+    } catch {}
+  };
+
+  const scheduleSave = () => {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveSnapshot, 220);
+  };
+
+  const restoreSnapshot = () => {
+    try {
+      const raw = sessionStorage.getItem(cacheKey());
+      if (!raw) return false;
+      const data = JSON.parse(raw);
+      if (!Array.isArray(data?.items) || !data.items.length) return false;
+      if (tray && Array.isArray(data.stories) && location.pathname === '/') {
+        for (const [name, url] of data.stories) {
+          if (stories.has(name) || !url) continue;
+          stories.set(name, url);
+          const node = el('button', 'gv-story');
+          node.type = 'button';
+          node.title = `Story của ${name}`;
+          node.setAttribute('aria-label', `Story của ${name}`);
+          node.onclick = () => { saveSnapshot(); go(`/stories/${encodeURIComponent(name)}/`); };
+          const ring = el('span', 'gv-story-ring');
+          const img = document.createElement('img');
+          img.src = url;
+          img.alt = name;
+          ring.appendChild(img);
+          node.append(ring, el('span', '', name));
+          tray.appendChild(node);
+        }
+      }
+      for (const entry of data.items) {
+        if (!entry?.url) continue;
+        const key = canonicalMediaKey(entry.url);
+        if (seen.has(key)) continue;
+        if (entry.code && seenPosts.has(entry.code)) continue;
+        seen.set(key, true);
+        if (entry.code) seenPosts.add(entry.code);
+        addTile({ ...entry, article: null });
+      }
+      if (gridLayer && typeof data.scrollTop === 'number' && data.scrollTop > 0) {
+        requestAnimationFrame(() => { if (gridLayer) gridLayer.scrollTop = data.scrollTop; });
+      }
+      return items.length > 0;
+    } catch { return false; }
+  };
+
+  const syncPauseBtn = () => {
+    if (!pauseBtn) return;
+    pauseBtn.replaceChildren(icon(paused ? 'play' : 'pause', 16));
+    pauseBtn.classList.toggle('gv-btn-paused', paused);
+    const label = paused ? 'Đang tạm dừng làm mới (bấm để tiếp tục)' : 'Tạm dừng làm mới bảng tin';
+    pauseBtn.title = label;
+    pauseBtn.setAttribute('aria-label', label);
+    pauseBtn.setAttribute('aria-pressed', String(paused));
+  };
+
+  const togglePause = () => {
+    paused = !paused;
+    try { sessionStorage.setItem('gridview-paused', paused ? '1' : ''); } catch {}
+    syncPauseBtn();
+    setMoreLabel(false);
+    toast(paused ? 'Đã tạm dừng làm mới để giữ nguyên các bài đang xem' : 'Đã tiếp tục tự động cập nhật bảng tin');
+    if (!paused) collect();
+  };
+
   const go = (path) => {
     if (!path) return;
+    saveSnapshot();
     location.assign(path);
   };
 
@@ -1156,7 +1436,7 @@
     loadingMore = busy;
     if (!moreBtn) return;
     const span = moreBtn.querySelector('span');
-    const text = busy ? 'Đang tải thêm…' : 'Tải thêm ảnh';
+    const text = paused ? 'Đang tạm dừng làm mới' : (busy ? 'Đang tải thêm…' : 'Tải thêm ảnh');
     if (span) span.textContent = text;
     else moreBtn.textContent = text;
     moreBtn.setAttribute('aria-busy', String(busy));
@@ -1166,13 +1446,13 @@
     const scroller = document.scrollingElement || document.documentElement;
     const maxTop = Math.max(0, scroller.scrollHeight - innerHeight);
     if (nudge && scroller.scrollTop >= maxTop - 80 && maxTop > 200) {
-      window.scrollTo(0, Math.max(0, maxTop - 360));
+      window.scrollTo(0, Math.max(0, maxTop - 280));
       setTimeout(() => {
         window.scrollTo(0, document.documentElement.scrollHeight);
         window.dispatchEvent(new Event('scroll'));
       }, 90);
     } else {
-      window.scrollTo(0, Math.min(scroller.scrollHeight, scroller.scrollTop + innerHeight * 1.4));
+      window.scrollTo(0, Math.min(scroller.scrollHeight, scroller.scrollTop + innerHeight * 0.9));
       window.dispatchEvent(new Event('scroll'));
     }
     const igMain = [...document.querySelectorAll('main')].find((m) => !gridLayer?.contains(m));
@@ -1183,9 +1463,10 @@
 
   const loadMore = (manual = false) => {
     if (shellMode !== 'grid' || !gridLayer) return;
+    if (paused && !manual) return;
     const now = Date.now();
     if (manual) stallCount = 0;
-    else if (now - lastLoadAt < 850 || stallCount >= MAX_AUTO_STALLS) return;
+    else if (now - lastLoadAt < 900 || stallCount >= MAX_AUTO_STALLS) return;
 
     if (!manual && lastLoadAt > 0 && items.length === lastCountAtLoad) stallCount += 1;
     else stallCount = 0;
@@ -1198,8 +1479,9 @@
 
   const needsMoreContent = () => {
     if (!gridLayer || shellMode !== 'grid') return false;
-    const underfilled = gridLayer.scrollHeight <= gridLayer.clientHeight + 320;
-    const nearBottom = gridLayer.scrollTop + gridLayer.clientHeight >= gridLayer.scrollHeight - 560;
+    // Fill just past 1 viewport so top cards stay mounted in Instagram's DOM for instant in-place Like/Save.
+    const underfilled = gridLayer.scrollHeight <= gridLayer.clientHeight + 80;
+    const nearBottom = gridLayer.scrollTop + gridLayer.clientHeight >= gridLayer.scrollHeight - 420;
     return underfilled || nearBottom;
   };
 
@@ -1302,6 +1584,7 @@
 
   const collect = () => {
     if (shellMode !== 'grid' || !gridLayer) return;
+    if (paused && items.length > 0) return;
     const before = items.length;
     collectStories();
     for (const img of postImages()) {
@@ -1336,6 +1619,7 @@
     if (items.length > before) {
       stallCount = 0;
       lastCountAtLoad = items.length;
+      scheduleSave();
       if (!needsMoreContent()) setMoreLabel(false);
     } else if (loadingMore && stallCount >= MAX_AUTO_STALLS) {
       setMoreLabel(false);
@@ -1437,7 +1721,7 @@
     main.append(grid, moreBtn);
 
     gridLayer.append(contextWrap, storiesWrap, main);
-    gridLayer.onscroll = () => maybeAutoLoad();
+    gridLayer.onscroll = () => { scheduleSave(); maybeAutoLoad(); };
     document.body.appendChild(gridLayer);
   };
 
@@ -1454,9 +1738,19 @@
     const brand = el('div', 'gv-brand');
     brand.append(brandMark(), el('span', 'gv-title', 'GridView'));
     countEl = el('span', 'gv-count gv-grid-only', '0 ảnh');
+    pauseBtn = button({ iconName: paused ? 'play' : 'pause', cls: 'gv-icon-btn gv-btn-soft', title: 'Tạm dừng làm mới bảng tin', onclick: togglePause });
+    syncPauseBtn();
     left.append(
-      button({ iconName: 'back', cls: 'gv-icon-btn gv-btn-soft', title: 'Quay lại', onclick: () => history.back() }),
-      button({ iconName: 'reload', cls: 'gv-icon-btn gv-btn-soft', title: 'Tải lại', onclick: () => location.reload() }),
+      button({ iconName: 'back', cls: 'gv-icon-btn gv-btn-soft', title: 'Quay lại', onclick: () => { saveSnapshot(); history.back(); } }),
+      button({
+        iconName: 'reload', cls: 'gv-icon-btn gv-btn-soft', title: 'Tải lại',
+        onclick: () => {
+          if (paused) return toast('Đang tạm dừng làm mới, bấm Tiếp tục trước khi tải lại');
+          try { sessionStorage.removeItem(cacheKey()); } catch {}
+          location.reload();
+        },
+      }),
+      pauseBtn,
       brand,
       countEl,
     );
@@ -1514,6 +1808,16 @@
     document.body.appendChild(shell);
   };
 
+  const pageLooksLight = () => {
+    try {
+      const bg = getComputedStyle(document.body).backgroundColor || '';
+      const m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+      if (!m) return false;
+      const lum = 0.2126 * +m[1] + 0.7152 * +m[2] + 0.0722 * +m[3];
+      return lum > 170;
+    } catch { return false; }
+  };
+
   const setShellMode = (nextMode) => {
     if (nextMode === 'none') {
       clearInterval(timer);
@@ -1533,6 +1837,8 @@
     const isStory = routeKind() === 'story';
     shell.classList.toggle('gv-page-mode', nextMode === 'page');
     shell.classList.toggle('gv-story-mode', nextMode === 'page' && isStory);
+    const useLightBar = nextMode === 'page' && !isStory ? pageLooksLight() : !dark;
+    shell.classList.toggle('gv-light', useLightBar);
     document.body.classList.toggle('gv-grid-active', nextMode === 'grid');
     document.body.classList.toggle('gv-page-active', nextMode === 'page' && !isStory);
     document.body.classList.toggle('gv-page-stories', nextMode === 'page' && isStory);
@@ -1544,11 +1850,13 @@
       gridLayer.style.display = '';
       renderContextBar();
       resetGridData();
+      const restored = restoreSnapshot();
       layout();
-      collect();
+      if (!paused || !restored) collect();
       clearInterval(timer);
       timer = setInterval(collect, 800);
     } else {
+      saveSnapshot();
       clearInterval(timer);
       timer = null;
       hideViewer();
@@ -1573,6 +1881,9 @@
       `vòng story (canvas): ${document.querySelectorAll('main canvas').length}`,
       `tài khoản: ${myName() ? 'có' : 'không'}`,
       `nút tạo: ${findCreateControl() ? 'có' : 'không'}`,
+      `nút thích DOM: ${items.filter((i) => findActionBtn(findArticleFor(i), 'like')).length}/${items.length}`,
+      `nút lưu DOM: ${items.filter((i) => findActionBtn(findArticleFor(i), 'save')).length}/${items.length}`,
+      `ô bình luận DOM: ${items.filter((i) => findArticleFor(i)?.querySelector('textarea')).length}/${items.length}`,
       `cuộn lưới: ${gridLayer ? `${gridLayer.scrollHeight}/${gridLayer.clientHeight}` : 'n/a'}`,
     ].join('\n');
     const box = el('div', 'gv-modal');
@@ -1627,6 +1938,7 @@
 
   setInterval(syncShell, 450);
   addEventListener('popstate', syncShell);
+  addEventListener('pagehide', saveSnapshot);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', syncShell);
   else syncShell();
 

@@ -1739,8 +1739,9 @@
     if (shellMode !== 'grid' || !gridLayer) return;
     if (paused && !manual) return;
     const now = Date.now();
+    const waitMs = stallCount > 0 ? 1200 : 850;
     if (manual) stallCount = 0;
-    else if (now - lastLoadAt < 900 || stallCount >= MAX_AUTO_STALLS) return;
+    else if (now - lastLoadAt < waitMs || stallCount >= MAX_AUTO_STALLS) return;
 
     if (!manual && lastLoadAt > 0 && items.length === lastCountAtLoad) stallCount += 1;
     else stallCount = 0;
@@ -2014,7 +2015,20 @@
     main.append(grid, moreBtn);
 
     gridLayer.append(contextWrap, storiesWrap, main);
-    gridLayer.onscroll = () => { scheduleSave(); maybeAutoLoad(); };
+    // Any intentional user scroll or downward wheel near bottom resets stall lockout and loads more automatically.
+    gridLayer.onscroll = () => {
+      scheduleSave();
+      if (needsMoreContent()) {
+        stallCount = 0;
+        loadMore(false);
+      }
+    };
+    gridLayer.addEventListener('wheel', (e) => {
+      if (e.deltaY > 12 && needsMoreContent() && !paused) {
+        stallCount = 0;
+        loadMore(false);
+      }
+    }, { passive: true });
     document.body.appendChild(gridLayer);
   };
 

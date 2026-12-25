@@ -8,15 +8,19 @@ The app's interface is in Vietnamese.
 
 ## Interface
 
-![Grid view, dark theme](docs/luoi.jpg)
-
-| Photo viewer | Light theme |
+| Square | Brief |
 |---|---|
-| ![Photo viewer](docs/xem-anh.jpg) | ![Grid in light theme](docs/sang.jpg) |
+| ![Square layout](docs/vuong.jpg) | ![Brief layout](docs/gon.jpg) |
+| **Vertical** | **Horizontal** |
+| ![Vertical layout](docs/doc.jpg) | ![Horizontal layout](docs/ngang.jpg) |
 
-- **Grid (Cmd+G):** photos you have scrolled past are collected into a grid. Resize tiles with − and +, switch themes with ◐.
-- **Photo viewer:** click a photo, use ← → to move between photos and Esc to close.
-- **Download:** click ↓ on a tile, or press Cmd+S in the viewer. Files go to Downloads.
+![Photo viewer](docs/xem-anh.jpg)
+
+- **The grid is the main screen** on Home and Explore. Press Cmd+G to hide or show it.
+- **Top bar:** back, reload, Home, Explore, Reels, Messages, Notifications.
+- **4 layouts:** Square, Brief, Vertical, Horizontal (Cmd+Option+1..4).
+- **Photo viewer:** click a photo, use ← → to move and Esc to close.
+- **Download:** click ↓ on a tile, or press Cmd+S in the viewer.
 - **Multiple accounts:** add them from the **Tài khoản** (Accounts) menu. Each has its own login.
 
 <sub>Screenshots are illustrative: the app's interface code running in Chromium on a test page, not real Instagram. Sample photos come from scikit-image (CC0 / public domain) and scikit-learn (flower: vultilion, temple: danielbuechele, CC BY 2.0, cropped square).</sub>

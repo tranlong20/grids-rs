@@ -104,6 +104,17 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &item("reload", "Tải lại", Some("CmdOrCtrl+R"))?,
         ],
     )?;
+    let layouts = Submenu::with_items(
+        app,
+        "Bố cục",
+        true,
+        &[
+            &item("layout-square", "Vuông", Some("CmdOrCtrl+Alt+1"))?,
+            &item("layout-brief", "Gọn", Some("CmdOrCtrl+Alt+2"))?,
+            &item("layout-vertical", "Dọc", Some("CmdOrCtrl+Alt+3"))?,
+            &item("layout-horizontal", "Ngang", Some("CmdOrCtrl+Alt+4"))?,
+        ],
+    )?;
     let accounts = Submenu::new(app, "Tài khoản", true)?;
     for n in 1..=account_count(app) {
         accounts.append(&item(
@@ -115,7 +126,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     accounts.append(&PredefinedMenuItem::separator(app)?)?;
     accounts.append(&item("add", "Thêm tài khoản", None)?)?;
 
-    Menu::with_items(app, &[&app_menu, &edit, &view, &accounts])
+    Menu::with_items(app, &[&app_menu, &edit, &view, &layouts, &accounts])
 }
 
 fn add_account(app: &AppHandle) -> tauri::Result<()> {
@@ -137,6 +148,10 @@ fn on_menu(app: &AppHandle, id: &str) -> tauri::Result<()> {
     }
     let script = match id {
         "grid" => "window.__gridview?.toggle()",
+        "layout-square" => "window.__gridview?.layout('square')",
+        "layout-brief" => "window.__gridview?.layout('brief')",
+        "layout-vertical" => "window.__gridview?.layout('vertical')",
+        "layout-horizontal" => "window.__gridview?.layout('horizontal')",
         "bigger" => "window.__gridview?.resize(40)",
         "smaller" => "window.__gridview?.resize(-40)",
         "save" => "window.__gridview?.save()",

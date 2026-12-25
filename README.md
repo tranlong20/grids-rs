@@ -6,14 +6,18 @@ App cá nhân xem Instagram dạng lưới trên macOS (Intel, macOS 14 trở l�
 
 ## Giao diện
 
-![Xem lưới, nền tối](docs/luoi.jpg)
-
-| Xem ảnh lớn | Nền sáng |
+| Vuông | Gọn |
 |---|---|
-| ![Xem ảnh lớn](docs/xem-anh.jpg) | ![Lưới nền sáng](docs/sang.jpg) |
+| ![Bố cục vuông](docs/vuong.jpg) | ![Bố cục gọn](docs/gon.jpg) |
+| **Dọc** | **Ngang** |
+| ![Bố cục dọc](docs/doc.jpg) | ![Bố cục ngang](docs/ngang.jpg) |
 
-- **Lưới (Cmd+G):** ảnh đã lướt qua được gom thành lưới, chỉnh cỡ ô bằng − và +, đổi nền bằng ◐.
-- **Xem ảnh lớn:** bấm vào ảnh; dùng phím ← → để chuyển, Esc để đóng.
+![Xem ảnh lớn](docs/xem-anh.jpg)
+
+- **Lưới là màn hình chính** ở Trang chủ và Khám phá. Cmd+G để tắt hoặc bật lại.
+- **Thanh trên:** quay lại, tải lại, Trang chủ, Khám phá, Reels, Tin nhắn, Thông báo.
+- **4 bố cục:** Vuông, Gọn, Dọc, Ngang (Cmd+Option+1..4).
+- **Xem ảnh lớn:** bấm vào ảnh; phím ← → để chuyển, Esc để đóng.
 - **Tải ảnh:** bấm ↓ trên ô, hoặc Cmd+S khi đang xem ảnh lớn.
 
 <sub>Ảnh minh hoạ: mã giao diện của app chạy trong Chromium trên trang thử, không phải Instagram thật. Ảnh mẫu lấy từ scikit-image (CC0 / phạm vi công cộng) và scikit-learn (hoa: vultilion, đền: danielbuechele, CC BY 2.0, đã cắt vuông).</sub>

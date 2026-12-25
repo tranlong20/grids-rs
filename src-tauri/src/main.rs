@@ -35,8 +35,8 @@ fn valid_username(raw: &str) -> Option<String> {
         return None;
     }
     if name
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.')
     {
         Some(name.to_string())
     } else {

@@ -1,9 +1,22 @@
 //! Saves a photo or video from Instagram's CDN into ~/Downloads.
 
-use std::{fs, io, path::Path, time::{SystemTime, UNIX_EPOCH}};
+use std::{
+    fs,
+    io::{self, BufWriter, Read},
+    path::Path,
+    sync::OnceLock,
+    time::{SystemTime, UNIX_EPOCH},
+};
 use tauri::{AppHandle, Manager, Url};
 
 const MAX_BYTES: u64 = 500 * 1024 * 1024;
+const COPY_BUF_BYTES: usize = 64 * 1024;
+
+/// Shared TLS/HTTP agent so repeated downloads reuse connection pools instead of reallocating.
+fn http_agent() -> &'static ureq::Agent {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT.get_or_init(|| ureq::AgentBuilder::new().redirects(0).build())
+}
 
 /// Only Instagram/Facebook CDN files may be fetched: the request comes from a web page.
 fn allowed(url: &Url) -> bool {
@@ -29,17 +42,17 @@ fn extension(content_type: &str) -> Option<&'static str> {
 }
 
 fn fetch(url: &Url, dir: &Path) -> Result<String, String> {
-    let agent = ureq::AgentBuilder::new().redirects(0).build();
-    let response = agent.get(url.as_str()).call().map_err(|e| e.to_string())?;
+    let response = http_agent().get(url.as_str()).call().map_err(|e| e.to_string())?;
     let ext = extension(response.content_type()).ok_or("unsupported file type")?;
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|e| e.to_string())?
         .as_millis();
     let name = format!("gridview-{stamp}.{ext}");
-    let mut file = fs::File::create_new(dir.join(&name)).map_err(|e| e.to_string())?;
-    let mut body = io::Read::take(response.into_reader(), MAX_BYTES);
-    io::copy(&mut body, &mut file).map_err(|e| e.to_string())?;
+    let file = fs::File::create_new(dir.join(&name)).map_err(|e| e.to_string())?;
+    let mut writer = BufWriter::with_capacity(COPY_BUF_BYTES, file);
+    let mut body = Read::take(response.into_reader(), MAX_BYTES);
+    io::copy(&mut body, &mut writer).map_err(|e| e.to_string())?;
     Ok(name)
 }
 
@@ -57,9 +70,10 @@ pub fn start(app: AppHandle, request: Url) {
             }
         };
         let Ok(text) = serde_json::to_string(&message) else { return };
+        let script = format!("window.__gridview?.toast({text})");
         for window in app.webview_windows().into_values() {
             if window.is_focused().unwrap_or(false) {
-                let _ = window.eval(format!("window.__gridview?.toast({text})"));
+                let _ = window.eval(&script);
             }
         }
     });

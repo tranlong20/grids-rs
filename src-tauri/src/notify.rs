@@ -18,7 +18,7 @@ pub fn watcher(account: u8) -> impl Fn(WebviewWindow<Wry>, String) + Send + 'sta
                 .app_handle()
                 .notification()
                 .builder()
-                .title(format!("GridView - Tài khoản {account}"))
+                .title(crate::account_title(window.app_handle(), account))
                 .body(format!("Bạn có {count} mục chưa đọc"))
                 .show();
             if let Err(e) = result {

@@ -3,7 +3,7 @@
 mod download;
 mod notify;
 
-use std::{fs, path::PathBuf};
+use std::{collections::BTreeMap, fs, path::PathBuf, sync::Mutex};
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
     AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder, Wry,
@@ -13,8 +13,107 @@ const HOME: &str = "https://www.instagram.com/";
 const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
 const MAX_ACCOUNTS: u8 = 9;
 
+#[derive(Default)]
+pub struct AccountNames(Mutex<BTreeMap<u8, String>>);
+
 fn accounts_file(app: &AppHandle) -> Option<PathBuf> {
     app.path().app_data_dir().ok().map(|d| d.join("accounts.txt"))
+}
+
+fn username_file(app: &AppHandle, n: u8) -> Option<PathBuf> {
+    app.path()
+        .app_data_dir()
+        .ok()
+        .map(|d| d.join(format!("account-{n}.txt")))
+}
+
+fn valid_username(raw: &str) -> Option<String> {
+    let name = raw.trim().trim_start_matches('@');
+    if name.is_empty() || name.len() > 30 {
+        return None;
+    }
+    if name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+    {
+        Some(name.to_string())
+    } else {
+        None
+    }
+}
+
+fn parse_username_url(request: &Url) -> Option<String> {
+    let (_, value) = request.query_pairs().find(|(k, _)| k == "u")?;
+    valid_username(&value)
+}
+
+fn load_saved_username(app: &AppHandle, n: u8) -> Option<String> {
+    username_file(app, n)
+        .and_then(|p| fs::read_to_string(p).ok())
+        .and_then(|s| valid_username(&s))
+}
+
+fn save_username(app: &AppHandle, n: u8, name: &str) -> std::io::Result<()> {
+    if let Some(path) = username_file(app, n) {
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        fs::write(path, name)?;
+    }
+    Ok(())
+}
+
+pub fn account_username(app: &AppHandle, n: u8) -> Option<String> {
+    if let Some(name) = app
+        .try_state::<AccountNames>()
+        .and_then(|s| s.0.lock().ok().and_then(|m| m.get(&n).cloned()))
+    {
+        return Some(name);
+    }
+    load_saved_username(app, n)
+}
+
+pub fn account_label(app: &AppHandle, n: u8) -> String {
+    match account_username(app, n) {
+        Some(name) => format!("Tài khoản {n} (@{name})"),
+        None => format!("Tài khoản {n}"),
+    }
+}
+
+pub fn account_title(app: &AppHandle, n: u8) -> String {
+    format!("GridView - {}", account_label(app, n))
+}
+
+fn set_account_username(app: &AppHandle, n: u8, request: &Url) {
+    let Some(name) = parse_username_url(request) else {
+        return;
+    };
+    let changed = if let Some(state) = app.try_state::<AccountNames>() {
+        if let Ok(mut map) = state.0.lock() {
+            if map.get(&n).map(String::as_str) == Some(name.as_str()) {
+                false
+            } else {
+                map.insert(n, name.clone());
+                true
+            }
+        } else {
+            return;
+        }
+    } else {
+        true
+    };
+    if !changed {
+        return;
+    }
+    if let Err(e) = save_username(app, n, &name) {
+        eprintln!("failed to save username for account {n}: {e}");
+    }
+    if let Some(window) = app.get_webview_window(&format!("account-{n}")) {
+        let _ = window.set_title(&account_title(app, n));
+    }
+    if let Ok(menu) = build_menu(app) {
+        let _ = app.set_menu(menu);
+    }
 }
 
 fn account_count(app: &AppHandle) -> u8 {
@@ -51,18 +150,22 @@ fn open_account(app: &AppHandle, n: u8) -> tauri::Result<()> {
     let handle = app.clone();
     let url: Url = HOME.parse().expect("valid home url");
     WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
-        .title(format!("GridView - Tài khoản {n}"))
+        .title(account_title(app, n))
         .inner_size(1280.0, 850.0)
         .user_agent(USER_AGENT)
         .profile_identifier(store_id(n))
         .initialization_script(include_str!("inject.js"))
         .on_document_title_changed(notify::watcher(n))
-        .on_navigation(move |url| {
-            if url.scheme() != "gridview-dl" {
-                return true;
+        .on_navigation(move |url| match url.scheme() {
+            "gridview-dl" => {
+                download::start(handle.clone(), url.clone());
+                false
             }
-            download::start(handle.clone(), url.clone());
-            false
+            "gridview-user" => {
+                set_account_username(&handle, n, url);
+                false
+            }
+            _ => true,
         })
         .build()?;
     Ok(())
@@ -121,7 +224,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     for n in 1..=account_count(app) {
         accounts.append(&item(
             &format!("account-{n}"),
-            &format!("Tài khoản {n}"),
+            &account_label(app, n),
             Some(&format!("CmdOrCtrl+{n}")),
         )?)?;
     }
@@ -181,9 +284,20 @@ fn on_menu(app: &AppHandle, id: &str) -> tauri::Result<()> {
 
 fn main() {
     tauri::Builder::default()
+        .manage(AccountNames::default())
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let handle = app.handle();
+            let count = account_count(handle);
+            if let Some(state) = handle.try_state::<AccountNames>() {
+                if let Ok(mut map) = state.0.lock() {
+                    for n in 1..=count {
+                        if let Some(name) = load_saved_username(handle, n) {
+                            map.insert(n, name);
+                        }
+                    }
+                }
+            }
             handle.set_menu(build_menu(handle)?)?;
             open_account(handle, 1)?;
             Ok(())
@@ -195,4 +309,30 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("failed to run GridView");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_instagram_usernames() {
+        assert_eq!(valid_username("tran_long.20"), Some("tran_long.20".into()));
+        assert_eq!(valid_username("@hello"), Some("hello".into()));
+        assert_eq!(valid_username(""), None);
+        assert_eq!(valid_username("bad name"), None);
+        assert_eq!(valid_username("../evil"), None);
+        assert_eq!(valid_username(&"a".repeat(31)), None);
+    }
+
+    #[test]
+    fn parses_username_url() {
+        let mut url = Url::parse("gridview-user://set").unwrap();
+        url.query_pairs_mut().append_pair("u", "grid.user_1");
+        assert_eq!(parse_username_url(&url), Some("grid.user_1".into()));
+
+        let mut bad = Url::parse("gridview-user://set").unwrap();
+        bad.query_pairs_mut().append_pair("u", "bad<script>");
+        assert_eq!(parse_username_url(&bad), None);
+    }
 }

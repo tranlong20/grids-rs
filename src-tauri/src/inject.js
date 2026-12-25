@@ -29,6 +29,7 @@
   let lastCountAtLoad = 0;
   let stallCount = 0;
   let loadingMore = false;
+  let reportedUser = '';
   const MAX_AUTO_STALLS = 8;
 
   let dark = true;
@@ -877,21 +878,38 @@
   };
 
   const myName = () => {
+    const outside = (node) => !gridLayer?.contains(node) && !shell?.contains(node) && !node.closest('article');
     const links = [...document.querySelectorAll('a[href]')].filter((a) => {
-      if (gridLayer?.contains(a) || shell?.contains(a)) return false;
+      if (!outside(a)) return false;
       const u = userFrom(a);
       return u && !RESERVED.includes(u.toLowerCase()) && a.querySelector('img');
     });
-    const exact = links.find((a) => {
-      const label = `${a.textContent} ${a.getAttribute('aria-label') || ''} ${a.querySelector('img')?.alt || ''}`;
-      return /Profile|Trang cá nhân|profile picture|Ảnh đại diện/i.test(label);
+    // Priority 1: explicit "Profile" / "Trang cá nhân" link label or aria-label.
+    let found = links.find((a) => {
+      const txt = a.textContent.trim();
+      const aria = (a.getAttribute('aria-label') || '').trim();
+      return /^(Profile|Trang cá nhân)$/i.test(txt) || /^(Profile|Trang cá nhân)$/i.test(aria);
     });
-    let name = userFrom(exact) || (links.length === 1 ? userFrom(links[0]) : null);
+    // Priority 2: avatar link inside Instagram's navigation rail (outside <main>), when sidebar is collapsed.
+    if (!found) {
+      found = links.find((a) => !a.closest('main') && (a.closest('nav') || a.closest('[role="navigation"]') || a.closest('header')));
+    }
+    let name = userFrom(found);
     try {
       if (name) localStorage.setItem('gridview-me', name);
       else name = localStorage.getItem('gridview-me');
     } catch {}
     return name;
+  };
+
+  const reportAccountName = (name) => {
+    if (!name || name === reportedUser || !/^[\w.]{1,30}$/.test(name)) return;
+    reportedUser = name;
+    try {
+      if (/(^|\.)instagram\.com$/.test(location.hostname)) {
+        location.href = 'gridview-user://set?u=' + encodeURIComponent(name);
+      }
+    } catch {}
   };
 
   const go = (path) => {
@@ -1185,7 +1203,13 @@
     };
     for (const node of navEl.querySelectorAll('[data-nav]')) {
       node.classList.toggle('gv-nav-active', Boolean(matches[node.dataset.nav]));
+      if (node.dataset.nav === 'profile') {
+        const label = me ? `Trang cá nhân (@${me})` : 'Trang cá nhân';
+        node.title = label;
+        node.setAttribute('aria-label', label);
+      }
     }
+    reportAccountName(me);
   };
 
   const syncToggleBtn = () => {
@@ -1384,6 +1408,8 @@
       else setShellMode('page');
       return;
     }
+
+    reportAccountName(myName());
 
     if (pathChanged) {
       syncActiveNav();

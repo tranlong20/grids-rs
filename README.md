@@ -2,6 +2,21 @@
 
 App cá nhân xem Instagram dạng lưới trên macOS (Intel, macOS 14 trở lên). Viết bằng Rust + Tauri.
 
+## Hình minh hoạ
+
+Ảnh chụp mã giao diện lưới của app chạy trong Chromium trên trang thử, với hình tạo ngẫu nhiên. Đây không phải ảnh chụp trên macOS hay từ Instagram thật.
+
+### Xem lưới (Cmd+G)
+![Ảnh hiển thị dạng lưới](docs/luoi.png)
+
+### Ô lớn hơn (Cmd+=)
+![Lưới với ô lớn](docs/o-lon.png)
+
+### Tải ảnh (nút ↓ hoặc Cmd+S)
+![Thông báo đã lưu vào Downloads](docs/tai-ve.png)
+
+## Phím tắt
+
 | Phím | Chức năng |
 |---|---|
 | Cmd+G | Bật/tắt lưới |

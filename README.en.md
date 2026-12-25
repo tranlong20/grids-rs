@@ -16,14 +16,14 @@ The app's interface is in Vietnamese.
 
 ![Photo viewer](docs/xem-anh.jpg)
 
-- **The grid is the main screen** on Home and Explore. Press Cmd+G to hide or show it.
-- **Top bar:** back, reload, Home, Explore, Reels, Messages, Notifications.
-- **Stories row** above the grid; click to view.
-- **Also on the bar:** Saved, Places, Profile, New post (opens Instagram's upload dialog; posting stories is not supported).
+- **Auto-filling grid** on Home, Explore, Profiles, and Saved (deduplicates posts by shortcode and CDN filename). Press Cmd+G to switch between grid view and the embedded Instagram page without leaving the app.
+- **Persistent Liquid Glass toolbar** across all signed-in views: back, reload, Home, Explore (with inline `@username` / `#hashtag` search), Reels, Messages, Notifications, Saved, Places, Profile (with `Posts` / `Reels` / `Saved` / `Tagged` tabs), and New post (opens Instagram's upload dialog inside the app; posting stories is not supported).
+- **Stories row** above the Home grid; click to view directly inside the app.
+- **Minimal complementary palette** (Teal / Coral-Amber on neutral slate-graphite), supporting dark/light themes plus macOS reduced-transparency and reduced-motion preferences.
 - **macOS notifications** when the unread count goes up while the app is open.
 - **Trợ giúp > Báo cáo chẩn đoán** (Help > Diagnostic report): counts only, for bug reports.
 - **4 layouts:** Square, Brief, Vertical, Horizontal (Cmd+Option+1..4).
-- **Photo viewer:** click a photo, use ← → to move and Esc to close.
+- **Photo viewer:** click a photo, use ← → to move and Esc to close, with inline video playback when a direct stream URL is available.
 - **Download:** click ↓ on a tile, or press Cmd+S in the viewer.
 - **Multiple accounts:** add them from the **Tài khoản** (Accounts) menu. Each has its own login.
 

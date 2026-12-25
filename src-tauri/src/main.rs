@@ -10,7 +10,9 @@ use tauri::{
 };
 
 const HOME: &str = "https://www.instagram.com/";
+const DM_URL: &str = "https://www.instagram.com/direct/inbox/";
 const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
+const MOBILE_USER_AGENT: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
 const MAX_ACCOUNTS: u8 = 9;
 
 #[derive(Default)]
@@ -141,6 +143,41 @@ fn store_id(n: u8) -> [u8; 16] {
     id
 }
 
+/// Opens or toggles a compact right-side Direct Messages drawer window sharing the same login store.
+fn open_dm_drawer(app: &AppHandle, n: u8) -> tauri::Result<()> {
+    let label = format!("dm-{n}");
+    if let Some(window) = app.get_webview_window(&label) {
+        if window.is_visible().unwrap_or(false) && window.is_focused().unwrap_or(false) {
+            return window.hide();
+        }
+        window.show()?;
+        return window.set_focus();
+    }
+    let url: Url = DM_URL.parse().expect("valid dm url");
+    let window = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
+        .title(format!("Tin nhắn - {}", account_label(app, n)))
+        .inner_size(420.0, 780.0)
+        .min_inner_size(360.0, 520.0)
+        .user_agent(MOBILE_USER_AGENT)
+        .profile_identifier(store_id(n))
+        .on_document_title_changed(notify::watcher(n))
+        .build()?;
+
+    // Dock cleanly beside the right edge of the main account window when available.
+    if let Some(main) = app.get_webview_window(&format!("account-{n}")) {
+        if let (Ok(pos), Ok(size), Ok(scale)) = (
+            main.outer_position(),
+            main.outer_size(),
+            main.scale_factor(),
+        ) {
+            let x = pos.x + size.width as i32 - (420.0 * scale) as i32 - (16.0 * scale) as i32;
+            let y = pos.y + (60.0 * scale) as i32;
+            let _ = window.set_position(tauri::PhysicalPosition::new(x.max(0), y.max(0)));
+        }
+    }
+    Ok(())
+}
+
 fn open_account(app: &AppHandle, n: u8) -> tauri::Result<()> {
     let label = format!("account-{n}");
     if let Some(window) = app.get_webview_window(&label) {
@@ -163,6 +200,10 @@ fn open_account(app: &AppHandle, n: u8) -> tauri::Result<()> {
             }
             "gridview-user" => {
                 set_account_username(&handle, n, url);
+                false
+            }
+            "gridview-dm" => {
+                let _ = open_dm_drawer(&handle, n);
                 false
             }
             _ => true,

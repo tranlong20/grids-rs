@@ -1,5 +1,7 @@
 # GridView
 
+[English](README.en.md) · **Tiếng Việt**
+
 App cá nhân xem Instagram dạng lưới trên macOS (Intel, macOS 14 trở lên). Viết bằng Rust + Tauri.
 
 ## Giao diện

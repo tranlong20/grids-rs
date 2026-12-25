@@ -7,6 +7,8 @@
   let timer = null;
   let size = 260;
   let viewer = null;
+  let tray = null;
+  const stories = new Map();
   let current = 0;
   let dark = true;
   try { dark = localStorage.getItem('gridview-theme') !== 'light'; } catch {}
@@ -21,10 +23,15 @@
   .gv.gv-light{background:#fafafa;color:#1c1c1e}
   .gv-bar{overflow-x:auto;position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:6px;height:52px;padding:0 16px;background:rgba(22,23,26,.86);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border-bottom:1px solid rgba(128,128,128,.22)}
   .gv-light .gv-bar{background:rgba(255,255,255,.86)}
-  .gv-title{font-size:15px;font-weight:600;margin-right:auto}
+  .gv-title{white-space:nowrap;font-size:15px;font-weight:600;margin-right:auto}
   .gv-title small{font-weight:400;opacity:.55;margin-left:10px}
-  .gv button{font:inherit;color:inherit;border:0;border-radius:8px;min-width:32px;height:32px;padding:0 10px;background:rgba(128,128,128,.16);cursor:pointer}
+  .gv button{flex:none;font:inherit;color:inherit;border:0;border-radius:8px;min-width:32px;height:32px;padding:0 10px;background:rgba(128,128,128,.16);cursor:pointer}
   .gv button:hover{background:rgba(128,128,128,.32)}
+  .gv-stories{display:flex;gap:14px;overflow-x:auto;padding:10px 16px;border-bottom:1px solid rgba(128,128,128,.18)}
+  .gv-stories:empty{display:none}
+  .gv .gv-story{display:flex;flex:none;flex-direction:column;align-items:center;gap:5px;width:70px;height:auto;padding:0;background:none}
+  .gv-story img{width:54px;height:54px;border-radius:50%;object-fit:cover;padding:2px;border:2px solid #7b87f0}
+  .gv-story span{max-width:70px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
   .gv-grid{display:grid;gap:12px;padding:12px;align-items:start}
   .gv-square{gap:2px;padding:2px}
   .gv-tile{overflow:hidden;border-radius:10px;background:rgba(128,128,128,.12);cursor:zoom-in}
@@ -162,18 +169,110 @@
     overlay.querySelector('small').textContent = `${items.length} ảnh`;
   };
 
-  // Best effort: Instagram's markup is not a public interface.
+  // Best effort: Instagram's markup is not a public interface, so each field has fallbacks.
+  const userFrom = (node) => node?.getAttribute('href')?.match(/^\/([\w.]+)\/$/)?.[1];
+  const RESERVED = ['explore', 'reels', 'direct', 'accounts', 'notifications', 'stories', 'p', 'reel'];
+
   const details = (article) => {
     if (!article) return {};
-    const author = [...article.querySelectorAll('a[href]')]
-      .find((a) => /^\/[\w.]+\/$/.test(a.getAttribute('href')) && a.textContent.trim());
-    const name = author?.textContent.trim();
+    const author = [...article.querySelectorAll('header a[href], a[href]')]
+      .map(userFrom)
+      .find((name) => name && !RESERVED.includes(name));
     const caption = article.querySelector('h1')?.textContent
       || [...article.querySelectorAll('span[dir="auto"]')]
         .map((n) => n.textContent.trim())
-        .filter((t) => t.length > 20 && t !== name)
+        .filter((t) => t.length > 20 && t !== author)
         .sort((x, y) => y.length - x.length)[0];
-    return { author: name, time: article.querySelector('time')?.textContent, caption };
+    const time = article.querySelector('time');
+    const date = time?.getAttribute('datetime');
+    return {
+      author,
+      time: time?.textContent.trim() || (date ? new Date(date).toLocaleDateString('vi-VN') : ''),
+      caption,
+    };
+  };
+
+  // Stories are circles with a drawn ring; only the user name is needed to open one.
+  const storyList = () => {
+    const found = new Map();
+    for (const node of document.querySelectorAll('main [role="button"], main button, main [role="menuitem"]')) {
+      const img = node.querySelector('img');
+      if (!img || !(node.querySelector('canvas') || /story/i.test(node.getAttribute('aria-label') || ''))) continue;
+      if (node.closest('article')) continue;
+      const name = [node.textContent.trim(), img.alt.split(/['’]s /)[0]]
+        .find((t) => /^[\w.]{1,30}$/.test(t));
+      if (name && sourceOf(img)) found.set(name, sourceOf(img));
+    }
+    return found;
+  };
+
+  const collectStories = () => {
+    for (const [name, url] of storyList()) {
+      if (stories.has(name)) continue;
+      stories.set(name, url);
+      const node = button('', `Story của ${name}`, () => go(`/stories/${encodeURIComponent(name)}/`));
+      node.className = 'gv-story';
+      const img = el('img');
+      img.src = url;
+      node.append(img, el('span', '', name));
+      tray.appendChild(node);
+    }
+  };
+
+  // The signed-in user's name, read from the "Profile" link in Instagram's menu.
+  const myName = () => {
+    const link = [...document.querySelectorAll('a[href]')].find((a) => userFrom(a)
+      && a.querySelector('img') && /^(Profile|Trang cá nhân)$/i.test(a.textContent.trim()));
+    let name = userFrom(link);
+    try {
+      if (name) localStorage.setItem('gridview-me', name);
+      else name = localStorage.getItem('gridview-me');
+    } catch {}
+    return name;
+  };
+
+  const goMine = (suffix) => {
+    const name = myName();
+    if (name) return go(`/${name}/${suffix}`);
+    remember(false);
+    close();
+    toast('Chưa nhận ra tài khoản: hãy bấm Trang cá nhân trên menu Instagram');
+  };
+
+  // Uses Instagram's own "create" control, which opens its upload dialog.
+  const createPost = () => {
+    const icon = document.querySelector('svg[aria-label="New post"], svg[aria-label="Bài viết mới"]');
+    const control = icon?.closest('a, button, [role="button"], [role="link"]');
+    if (overlay) close();
+    if (!control) return toast('Không tìm thấy nút Tạo, hãy bấm trên menu Instagram');
+    control.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  };
+
+  // Counts only: no names, captions or addresses, so it is safe to send to someone.
+  const diagnose = () => {
+    const articles = [...document.querySelectorAll('article')];
+    const info = articles.map(details);
+    const report = [
+      'GridView 0.2.0',
+      `trang: /${location.pathname.split('/')[1] === 'explore' ? 'explore' : location.pathname === '/' ? '' : '…'}`,
+      `bài viết: ${articles.length}`,
+      `ảnh lấy được: ${postImages().length}`,
+      `có tên: ${info.filter((i) => i.author).length}`,
+      `có giờ: ${info.filter((i) => i.time).length}`,
+      `có chú thích: ${info.filter((i) => i.caption).length}`,
+      `story: ${storyList().size}`,
+      `tài khoản: ${myName() ? 'có' : 'không'}`,
+      `nút tạo: ${document.querySelector('svg[aria-label="New post"], svg[aria-label="Bài viết mới"]') ? 'có' : 'không'}`,
+      `nút vòng story (canvas): ${document.querySelectorAll('main canvas').length}`,
+    ].join('\n');
+    const box = el('div', 'position:fixed;top:80px;left:50%;transform:translateX(-50%);z-index:2147483647;background:#222;color:#fff;padding:18px;border-radius:12px;font:13px -apple-system');
+    const text = el('pre', 'margin:0 0 12px;user-select:text', report);
+    const copy = el('button', 'margin-right:8px', 'Sao chép');
+    copy.onclick = () => navigator.clipboard.writeText(report).then(() => toast('Đã sao chép'), () => toast('Hãy bôi đen rồi Cmd+C'));
+    const done = el('button', '', 'Đóng');
+    done.onclick = () => box.remove();
+    box.append(text, copy, done);
+    document.body.appendChild(box);
   };
 
   const postImages = () => [...document.querySelectorAll('article img, main a[href*="/p/"] img, main a[href*="/reel/"] img')]
@@ -181,6 +280,7 @@
 
   // Instagram recycles off-screen posts, so keep what has been seen.
   const collect = () => {
+    collectStories();
     for (const img of postImages()) {
       const url = sourceOf(img);
       const key = url.split('?')[0];
@@ -222,6 +322,7 @@
     overlay?.remove();
     overlay = grid = viewer = null;
     seen.clear();
+    stories.clear();
     items.length = 0;
   };
 
@@ -254,9 +355,13 @@
       button('▶', 'Reels', () => go('/reels/')),
       button('✉', 'Tin nhắn', () => go('/direct/inbox/')),
       button('♡', 'Thông báo', () => go('/notifications/')),
-      el('span', 'width:14px'),
+      button('⚑', 'Đã lưu', () => goMine('saved/')),
+      button('⌖', 'Địa điểm', () => go('/explore/locations/')),
+      button('☺', 'Trang cá nhân', () => goMine('')),
+      button('⊕', 'Đăng bài', createPost),
+      el('span', 'width:6px;flex:none'),
       ...layouts,
-      el('span', 'width:14px'),
+      el('span', 'width:6px;flex:none'),
       button('−', 'Ô nhỏ hơn', () => resize(-40)),
       button('+', 'Ô lớn hơn', () => resize(40)),
       button('◐', 'Sáng / tối', toggleTheme),
@@ -265,7 +370,9 @@
     grid = el('div');
     const more = button('Tải thêm', 'Lấy thêm ảnh', loadMore);
     more.className = 'gv-more';
-    overlay.append(bar, grid, more);
+    tray = el('div');
+    tray.className = 'gv-stories';
+    overlay.append(bar, tray, grid, more);
     overlay.onscroll = () => {
       if (overlay.scrollTop + overlay.clientHeight > overlay.scrollHeight - 400) loadMore();
     };
@@ -294,6 +401,7 @@
 
   window.__gridview = {
     layout: setLayout,
+    diagnose,
     toast,
     save,
     toggle: () => {

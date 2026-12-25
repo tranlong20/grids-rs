@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod download;
+mod notify;
 
 use std::{fs, path::PathBuf};
 use tauri::{
@@ -51,10 +52,11 @@ fn open_account(app: &AppHandle, n: u8) -> tauri::Result<()> {
     let url: Url = HOME.parse().expect("valid home url");
     WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
         .title(format!("GridView - Tài khoản {n}"))
-        .inner_size(1200.0, 850.0)
+        .inner_size(1280.0, 850.0)
         .user_agent(USER_AGENT)
         .profile_identifier(store_id(n))
         .initialization_script(include_str!("inject.js"))
+        .on_document_title_changed(notify::watcher(n))
         .on_navigation(move |url| {
             if url.scheme() != "gridview-dl" {
                 return true;
@@ -126,7 +128,14 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     accounts.append(&PredefinedMenuItem::separator(app)?)?;
     accounts.append(&item("add", "Thêm tài khoản", None)?)?;
 
-    Menu::with_items(app, &[&app_menu, &edit, &view, &layouts, &accounts])
+    let help = Submenu::with_items(
+        app,
+        "Trợ giúp",
+        true,
+        &[&item("diagnose", "Báo cáo chẩn đoán", None)?],
+    )?;
+
+    Menu::with_items(app, &[&app_menu, &edit, &view, &layouts, &accounts, &help])
 }
 
 fn add_account(app: &AppHandle) -> tauri::Result<()> {
@@ -152,6 +161,7 @@ fn on_menu(app: &AppHandle, id: &str) -> tauri::Result<()> {
         "layout-brief" => "window.__gridview?.layout('brief')",
         "layout-vertical" => "window.__gridview?.layout('vertical')",
         "layout-horizontal" => "window.__gridview?.layout('horizontal')",
+        "diagnose" => "window.__gridview?.diagnose()",
         "bigger" => "window.__gridview?.resize(40)",
         "smaller" => "window.__gridview?.resize(-40)",
         "save" => "window.__gridview?.save()",
@@ -171,6 +181,7 @@ fn on_menu(app: &AppHandle, id: &str) -> tauri::Result<()> {
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let handle = app.handle();
             handle.set_menu(build_menu(handle)?)?;

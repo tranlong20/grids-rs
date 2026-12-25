@@ -1,0 +1,42 @@
+//! macOS notification when the unread number in the page title, e.g. "(2) Instagram", goes up.
+
+use std::sync::atomic::{AtomicU32, Ordering};
+use tauri::{Manager, WebviewWindow, Wry};
+use tauri_plugin_notification::NotificationExt;
+
+fn unread(title: &str) -> Option<u32> {
+    title.strip_prefix('(')?.split_once(')')?.0.trim_end_matches('+').parse().ok()
+}
+
+pub fn watcher(account: u8) -> impl Fn(WebviewWindow<Wry>, String) + Send + 'static {
+    let last = AtomicU32::new(0);
+    move |window, title| {
+        // Instagram alternates the title with other text, so only a number changes the count.
+        let Some(count) = unread(&title) else { return };
+        if count > last.swap(count, Ordering::Relaxed) {
+            let result = window
+                .app_handle()
+                .notification()
+                .builder()
+                .title(format!("GridView - Tài khoản {account}"))
+                .body(format!("Bạn có {count} mục chưa đọc"))
+                .show();
+            if let Err(e) = result {
+                eprintln!("notification failed: {e}");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unread;
+
+    #[test]
+    fn reads_unread_count() {
+        assert_eq!(unread("(2) Instagram"), Some(2));
+        assert_eq!(unread("(9+) Instagram"), Some(9));
+        assert_eq!(unread("Instagram"), None);
+        assert_eq!(unread("(abc) Instagram"), None);
+    }
+}

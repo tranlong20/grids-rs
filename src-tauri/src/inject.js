@@ -34,6 +34,7 @@
   const RE_SIDEBAR_LABEL = /^(Home|Trang chủ|Instagram|Search|Tìm kiếm|Reels|Explore|Khám phá)$/i;
   const RE_RGB = /rgba?\((\d+),\s*(\d+),\s*(\d+)/;
   const RE_EXACT_NUM = /^(\d[\d.,]*\s*(?:K|M|N|Tr)?)$/i;
+  const RE_LIKES_LINE = /^(\d[\d.,]*\s*(?:K|M|N|Tr)?)\s*(?:lượt thích|likes?)$/i;
   const RE_EMBED_NUM = /(\d[\d.,]*\s*(?:K|M|N|Tr)?)\s*(?:lượt thích|likes?|bình luận|comments?|đăng lại|reposts?|chia sẻ|shares?)/i;
   const RE_LABEL_NUM = /(?:thích|like|bình luận|comment|đăng lại|repost|chia sẻ|share)\D{0,6}(\d[\d.,]*\s*(?:K|M|N|Tr)?)/i;
   const RE_ANY_NUM = /\d[\d.,]*\s*(?:K|M|N|Tr)?/i;
@@ -686,34 +687,67 @@
     return null;
   };
 
+  const hasIcon = (node) => !!(node && (node.tagName === 'svg' || node.querySelector?.('svg')));
+
+  const iconButtonCount = (container) => {
+    if (!container) return 0;
+    const btns = container.querySelectorAll('button,[role="button"],a[role="button"]');
+    let n = 0;
+    for (let i = 0; i < btns.length; i++) if (hasIcon(btns[i])) n += 1;
+    return n;
+  };
+
   const countFromBtn = (btn) => {
     if (!btn) return '';
     const pool = [btn.textContent];
+    // Accept adjacent text/count siblings even when clickable (e.g. <span role="button">8.285</span>),
+    // as long as the sibling does not contain an SVG icon (which would be the next action button).
     const next = btn.nextElementSibling;
-    if (next && !next.matches?.('button,[role="button"],a[role="button"]') && !next.querySelector?.('svg')) {
-      pool.push(next.textContent);
-    }
-    const parent = btn.parentElement;
-    // Only inspect parent/siblings when parent wraps this single action button, avoiding stealing counts from neighbors.
-    if (parent && parent.querySelectorAll('button,[role="button"],a[role="button"]').length <= 1) {
-      const kids = parent.children;
-      for (let i = 0; i < Math.min(kids.length, 4); i++) {
-        if (kids[i] !== btn && !kids[i].querySelector?.('svg')) pool.push(kids[i].textContent);
+    if (next && !hasIcon(next)) pool.push(next.textContent);
+    let cur = btn.parentElement;
+    for (let d = 0; d < 2 && cur; d++) {
+      if (cur.tagName === 'SECTION' || cur.tagName === 'ARTICLE') break;
+      if (iconButtonCount(cur) <= 1) {
+        const kids = cur.children;
+        for (let i = 0; i < Math.min(kids.length, 4); i++) {
+          if (kids[i] !== btn && !hasIcon(kids[i])) pool.push(kids[i].textContent);
+        }
+        const cNext = cur.nextElementSibling;
+        if (cNext && !hasIcon(cNext)) pool.push(cNext.textContent);
       }
-      pool.push(parent.textContent);
-      const pNext = parent.nextElementSibling;
-      if (pNext && !pNext.querySelector?.('button,[role="button"],svg')) pool.push(pNext.textContent);
+      cur = cur.parentElement;
     }
     pool.push(labelOfControl(btn));
     for (let i = 0; i < pool.length; i++) {
       const raw = pool[i];
       if (!raw) continue;
       const clean = raw.trim();
+      if (!clean || clean.length > 48) continue;
       let m = RE_EXACT_NUM.exec(clean);
       if (m) return m[1].trim();
       m = RE_EMBED_NUM.exec(clean);
       if (m) return m[1].trim();
       m = RE_LABEL_NUM.exec(clean);
+      if (m) return m[1].trim();
+    }
+    return '';
+  };
+
+  const readLikesFromArticle = (article, likeBtn) => {
+    const direct = countFromBtn(likeBtn);
+    if (direct) return direct;
+    const likedLink = article.querySelector('a[href*="/liked_by/"]');
+    if (likedLink) {
+      const m = RE_ANY_NUM.exec(likedLink.textContent || '');
+      if (m) return m[0].trim();
+    }
+    const cands = article.querySelectorAll('a,button,[role="button"],span');
+    for (let i = 0; i < cands.length; i++) {
+      const node = cands[i];
+      if (node.closest('header') || node.closest('form') || node.closest('ul')) continue;
+      const t = (node.textContent || '').trim();
+      if (!t || t.length > 36) continue;
+      const m = RE_LIKES_LINE.exec(t);
       if (m) return m[1].trim();
     }
     return '';
@@ -735,8 +769,7 @@
     const liked = RE_UNLIKED_CHECK.test(labelOfControl(likeBtn))
       || !!likeBtn?.querySelector('svg[fill="#ff3040"],svg[fill="rgb(255, 48, 64)"]');
     const saved = RE_SAVED_CHECK.test(labelOfControl(saveBtn));
-    const likes = countFromBtn(likeBtn)
-      || (RE_ANY_NUM.exec(article.querySelector('a[href*="/liked_by/"] span')?.textContent || '')?.[0] || '');
+    const likes = readLikesFromArticle(article, likeBtn);
     const comments = countFromBtn(commentBtn)
       || (RE_ANY_NUM.exec(article.querySelector('a[href*="/comments/"]')?.textContent || '')?.[0] || '');
     return {
@@ -1907,6 +1940,7 @@
       `tài khoản: ${myName() ? 'có' : 'không'}`,
       `nút tạo: ${findCreateControl() ? 'có' : 'không'}`,
       `nút thích DOM: ${items.filter((i) => findActionBtn(findArticleFor(i), 'like')).length}/${items.length}`,
+      `có số tim: ${items.filter((i) => !!i.likes).length}/${items.length}`,
       `có feedScrollY: ${items.filter((i) => typeof i.feedScrollY === 'number').length}/${items.length}`,
       `lỗi tương tác cuối: ${lastLikeError || 'không có'}`,
       `nút lưu DOM: ${items.filter((i) => findActionBtn(findArticleFor(i), 'save')).length}/${items.length}`,

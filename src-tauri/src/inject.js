@@ -30,13 +30,15 @@
   const RE_PROFILE_LABEL = /^(Profile|Trang cá nhân)$/i;
   const RE_CAROUSEL = '[aria-label*="Next"],[aria-label*="Tiếp"],[aria-label*="Carousel"],svg[aria-label*="Carousel"]';
   const RE_POST_BTN = /^(Post|Đăng)$/i;
-  const RE_MSG_PILL = /^(Tin nhắn|Messages)$/i;
+  const RE_MSG_PILL = /^(?:\d+\+?\s*)?(?:Tin nhắn|Messages)(?:\s*\(?\d+\+?\)?)?$/i;
+  const RE_SIDEBAR_LABEL = /^(Home|Trang chủ|Instagram|Search|Tìm kiếm|Reels|Explore|Khám phá)$/i;
   const RE_RGB = /rgba?\((\d+),\s*(\d+),\s*(\d+)/;
   const RE_EXACT_NUM = /^(\d[\d.,]*\s*(?:K|M|N|Tr)?)$/i;
   const RE_EMBED_NUM = /(\d[\d.,]*\s*(?:K|M|N|Tr)?)\s*(?:lượt thích|likes?|bình luận|comments?|đăng lại|reposts?|chia sẻ|shares?)/i;
   const RE_LABEL_NUM = /(?:thích|like|bình luận|comment|đăng lại|repost|chia sẻ|share)\D{0,6}(\d[\d.,]*\s*(?:K|M|N|Tr)?)/i;
   const RE_ANY_NUM = /\d[\d.,]*\s*(?:K|M|N|Tr)?/i;
   const RE_INT = /^\d+$/;
+  const RE_GROUPED_INT = /^\d{1,3}(?:([.,])\d{3})+$/;
   const RE_TIME_ONLY = /^\d+\s*(?:giờ|phút|ngày|tuần|giây|[hmwd])$/i;
   const RE_COMMENT_NOISE = /^(Trả lời|Reply|Xem bản dịch)$/i;
   const RE_UNLIKED_CHECK = /\bunlike\b|bỏ thích/i;
@@ -130,6 +132,8 @@
   let toggleBtn = null;
   let pauseBtn = null;
   let searchPop = null;
+  let searchOutsideFn = null;
+  let searchOutsideTimer = 0;
   let observer = null;
   let collectRaf = 0;
   let collectTimer = 0;
@@ -138,6 +142,8 @@
   let styled = false;
   let shellMode = 'none'; // 'grid' | 'page' | 'none'
   let lastPath = location.pathname;
+  let gridPath = '';
+  let savedScrollTop = 0;
   let size = 260;
   let current = 0;
   let lastLoadAt = 0;
@@ -147,6 +153,8 @@
   let reportedUser = '';
   let statsRuns = 0;
   let statsMutations = 0;
+  const schemeQueue = [];
+  let schemeTimer = 0;
 
   let dark = true;
   try { dark = localStorage.getItem('gridview-theme') !== 'light'; } catch {}
@@ -477,9 +485,23 @@
     return node;
   };
 
+  // Serialize custom-scheme navigations so back-to-back calls do not cancel each other in WKWebView.
+  const flushScheme = () => {
+    schemeTimer = 0;
+    if (!schemeQueue.length) return;
+    const next = schemeQueue.shift();
+    try { location.href = next; } catch {}
+    if (schemeQueue.length) schemeTimer = setTimeout(flushScheme, 45);
+  };
+  const sendScheme = (url) => {
+    if (!url) return;
+    schemeQueue.push(url);
+    if (!schemeTimer) flushScheme();
+  };
+
   const download = (url) => {
     if (!url) return toast('Không tải được file này');
-    location.href = 'gridview-dl://save?url=' + encodeURIComponent(url);
+    sendScheme('gridview-dl://save?url=' + encodeURIComponent(url));
   };
 
   const isAuthPage = () => {
@@ -519,6 +541,7 @@
   const saveSnapshot = () => {
     if (shellMode !== 'grid' || !gridLayer || !items.length) return;
     try {
+      savedScrollTop = gridLayer.scrollTop;
       const cap = Math.min(items.length, MAX_CACHE_ITEMS);
       const out = new Array(cap);
       for (let i = 0; i < cap; i++) {
@@ -528,10 +551,11 @@
           isVideo: it.isVideo, videoUrl: it.videoUrl, isCarousel: it.isCarousel,
           liked: it.liked, saved: it.saved, hasRepost: it.hasRepost,
           likes: it.likes, comments: it.comments, reposts: it.reposts, shares: it.shares,
+          localComments: Array.isArray(it.localComments) ? it.localComments.slice(-10) : undefined,
         };
       }
       sessionStorage.setItem(cacheKey(), JSON.stringify({
-        scrollTop: gridLayer.scrollTop,
+        scrollTop: savedScrollTop,
         stories: [...stories.entries()].slice(0, 30),
         items: out,
       }));
@@ -646,12 +670,21 @@
 
   const countFromBtn = (btn) => {
     if (!btn) return '';
+    const pool = [btn.textContent];
+    const next = btn.nextElementSibling;
+    if (next && !next.matches?.('button,[role="button"],a[role="button"]') && !next.querySelector?.('svg')) {
+      pool.push(next.textContent);
+    }
     const parent = btn.parentElement;
-    const pool = [btn.textContent, btn.nextElementSibling?.textContent, parent?.nextElementSibling?.textContent];
-    if (parent) {
+    // Only inspect parent/siblings when parent wraps this single action button, avoiding stealing counts from neighbors.
+    if (parent && parent.querySelectorAll('button,[role="button"],a[role="button"]').length <= 1) {
       const kids = parent.children;
-      for (let i = 0; i < Math.min(kids.length, 6); i++) pool.push(kids[i].textContent);
+      for (let i = 0; i < Math.min(kids.length, 4); i++) {
+        if (kids[i] !== btn && !kids[i].querySelector?.('svg')) pool.push(kids[i].textContent);
+      }
       pool.push(parent.textContent);
+      const pNext = parent.nextElementSibling;
+      if (pNext && !pNext.querySelector?.('button,[role="button"],svg')) pool.push(pNext.textContent);
     }
     pool.push(labelOfControl(btn));
     for (let i = 0; i < pool.length; i++) {
@@ -739,8 +772,47 @@
   };
 
   const bumpCount = (raw, delta) => {
-    if (!raw || !RE_INT.test(raw)) return raw;
-    return String(Math.max(0, parseInt(raw, 10) + delta));
+    if (!raw) return raw;
+    const trimmed = String(raw).trim();
+    if (RE_INT.test(trimmed)) return String(Math.max(0, parseInt(trimmed, 10) + delta));
+    const gm = RE_GROUPED_INT.exec(trimmed);
+    if (gm) {
+      const sep = gm[1];
+      const n = Math.max(0, parseInt(trimmed.split(sep).join(''), 10) + delta);
+      return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, sep);
+    }
+    return raw;
+  };
+
+  const setBtnLabel = (btn, text) => {
+    if (!btn) return;
+    let s = btn.querySelector('span');
+    if (!text) { if (s) s.textContent = ''; return; }
+    if (!s) { s = el('span', '', text); btn.appendChild(s); }
+    else s.textContent = text;
+  };
+
+  const syncTileState = (item) => {
+    if (item.tileLikeBtn) {
+      item.tileLikeBtn.classList.toggle('gv-act-liked', !!item.liked);
+      const lt = item.liked ? 'Bỏ thích' : 'Thích bài viết';
+      item.tileLikeBtn.title = lt; item.tileLikeBtn.setAttribute('aria-label', lt);
+      setBtnLabel(item.tileLikeBtn, item.likes || '');
+    }
+    if (item.tileCommentBtn) setBtnLabel(item.tileCommentBtn, item.comments || '');
+    if (item.tileShareBtn) setBtnLabel(item.tileShareBtn, item.shares || '');
+    if (item.hasRepost && item.tileLeftActs && !item.tileRepostBtn) {
+      const repostBtn = button({ iconName: 'repost', label: item.reposts || '', cls: 'gv-act', title: 'Đăng lại', onclick: () => triggerPostAction(item, 'repost', repostBtn) });
+      item.tileRepostBtn = repostBtn;
+      item.tileLeftActs.appendChild(repostBtn);
+    } else if (item.tileRepostBtn) {
+      setBtnLabel(item.tileRepostBtn, item.reposts || '');
+    }
+    if (item.tileSaveBtn) {
+      item.tileSaveBtn.classList.toggle('gv-act-saved', !!item.saved);
+      const st = item.saved ? 'Bỏ lưu' : 'Lưu bài viết';
+      item.tileSaveBtn.title = st; item.tileSaveBtn.setAttribute('aria-label', st);
+    }
   };
 
   const copyPostLink = (link) => {
@@ -753,23 +825,39 @@
     } else toast('Đã lấy liên kết bài viết');
   };
 
-  const submitInlineComment = (item, text) => {
+  const submitInlineComment = (item, text, onDone) => {
     const art = findArticleFor(item);
     const ta = art?.querySelector('textarea');
-    if (!ta) return false;
+    if (!ta) { onDone?.(false, 'missing'); return false; }
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
     if (setter) setter.call(ta, text); else ta.value = text;
     ta.dispatchEvent(new Event('input', { bubbles: true }));
     ta.dispatchEvent(new Event('change', { bubbles: true }));
     const form = ta.closest('form');
-    if (form) {
+    if (!form) { onDone?.(false, 'missing'); return false; }
+    setTimeout(() => {
       const btns = form.querySelectorAll('button,[role="button"]');
+      let postBtn = null;
       for (let i = 0; i < btns.length; i++) {
-        if (RE_POST_BTN.test(btns[i].textContent.trim())) { setTimeout(() => btns[i].click(), 60); return true; }
+        if (RE_POST_BTN.test(btns[i].textContent.trim())) { postBtn = btns[i]; break; }
       }
-      if (form.requestSubmit) { setTimeout(() => form.requestSubmit(), 60); return true; }
-    }
-    return false;
+      if (postBtn) {
+        if (postBtn.disabled || postBtn.getAttribute('aria-disabled') === 'true') {
+          onDone?.(false, 'disabled');
+          return;
+        }
+        postBtn.click();
+        onDone?.(true);
+        return;
+      }
+      if (form.requestSubmit) {
+        form.requestSubmit();
+        onDone?.(true);
+        return;
+      }
+      onDone?.(false, 'missing');
+    }, 80);
+    return true;
   };
 
   const triggerPostAction = (item, kind, btnNode) => {
@@ -790,9 +878,9 @@
       const sync = (b) => {
         if (!b) return;
         b.classList.toggle('gv-act-liked', item.liked);
-        b.title = item.liked ? 'Bỏ thích' : 'Thích bài viết';
-        const s = b.querySelector('span');
-        if (s) s.textContent = item.likes || '';
+        const lt = item.liked ? 'Bỏ thích' : 'Thích bài viết';
+        b.title = lt; b.setAttribute('aria-label', lt);
+        setBtnLabel(b, item.likes || '');
       };
       sync(btnNode); sync(item.tileLikeBtn);
       scheduleSave();
@@ -802,22 +890,32 @@
       const sync = (b) => {
         if (!b) return;
         b.classList.toggle('gv-act-saved', item.saved);
-        b.title = item.saved ? 'Bỏ lưu' : 'Lưu bài viết';
+        const st = item.saved ? 'Bỏ lưu' : 'Lưu bài viết';
+        b.title = st; b.setAttribute('aria-label', st);
       };
       sync(btnNode); sync(item.tileSaveBtn);
       scheduleSave();
       toast(item.saved ? 'Đã lưu bài viết' : 'Đã bỏ lưu');
     } else if (kind === 'repost') {
       item.reposts = bumpCount(item.reposts, 1);
+      setBtnLabel(btnNode, item.reposts || '');
+      if (btnNode !== item.tileRepostBtn) setBtnLabel(item.tileRepostBtn, item.reposts || '');
+      scheduleSave();
       toast('Đã gửi thao tác đăng lại');
     }
   };
 
   // --- Navigation & Shell actions ---
-  const closeSearchPop = () => { searchPop?.remove(); searchPop = null; };
+  const closeSearchPop = () => {
+    if (searchOutsideTimer) { clearTimeout(searchOutsideTimer); searchOutsideTimer = 0; }
+    if (searchOutsideFn) { removeEventListener('mousedown', searchOutsideFn); searchOutsideFn = null; }
+    searchPop?.remove();
+    searchPop = null;
+  };
   const openMessages = () => {
     if (RE_IG_HOST.test(location.hostname)) {
-      try { location.href = 'gridview-dm://open'; return; } catch {}
+      sendScheme('gridview-dm://open');
+      return;
     }
     go('/direct/inbox/');
   };
@@ -826,7 +924,8 @@
     if (searchPop) { closeSearchPop(); return; }
     ensureShell();
     let tab = 'all';
-    searchPop = el('div', dark ? 'gv-vars gv-search-pop' : 'gv-vars gv-light gv-search-pop');
+    const pop = el('div', dark ? 'gv-vars gv-search-pop' : 'gv-vars gv-light gv-search-pop');
+    searchPop = pop;
     const form = document.createElement('form');
     form.className = 'gv-search-form'; form.style.maxWidth = 'none';
     const box = el('div', 'gv-search-box');
@@ -844,41 +943,49 @@
       ['all', 'Tất cả', 'Nhập @ten, #tag hoặc từ khoá'],
       ['people', 'Người', 'Đi thẳng tới trang cá nhân @username'],
       ['tags', 'Hashtag', 'Mở lưới bài viết theo #hashtag'],
-      ['places', 'Địa điểm', 'Mở danh sách địa điểm trên Instagram'],
+      ['places', 'Địa điểm', 'Nhấn Tìm hoặc Enter để mở địa điểm'],
     ];
     const hintText = el('span', '', TAB_DEF[0][2]);
+    const quickLink = button({ label: 'Khám phá', cls: 'gv-link-btn', title: 'Mở trang Khám phá dạng lưới', onclick: () => {
+      closeSearchPop(); rememberGrid(true);
+      go(tab === 'places' ? '/explore/locations/' : '/explore/');
+    } });
     const selectTab = (id) => {
       tab = id;
       const def = TAB_DEF.find((t) => t[0] === id);
       hintText.textContent = def?.[2] || '';
+      const qSpan = quickLink.querySelector('span');
+      if (qSpan) qSpan.textContent = id === 'places' ? 'Mở địa điểm' : 'Khám phá';
       for (const [tid, b] of tabBtns) b.classList.toggle('gv-stab-on', tid === id);
-      if (id === 'places' && !input.value.trim()) { closeSearchPop(); go('/explore/locations/'); }
-      else input.focus();
+      input.focus();
     };
     for (const [id, label] of TAB_DEF) {
       const b = button({ label, cls: `gv-stab ${id === tab ? 'gv-stab-on' : ''}`, title: label, onclick: () => selectTab(id) });
       tabBtns.push([id, b]); tabs.appendChild(b);
     }
     const hint = el('div', 'gv-search-hint');
-    hint.append(hintText, button({ label: 'Khám phá', cls: 'gv-link-btn', title: 'Mở trang Khám phá dạng lưới', onclick: () => { closeSearchPop(); rememberGrid(true); go('/explore/'); } }));
+    hint.append(hintText, quickLink);
     form.onsubmit = (e) => {
       e.preventDefault();
       const raw = input.value.trim();
       closeSearchPop(); rememberGrid(true);
-      if (!raw) go('/explore/');
+      if (tab === 'places') go('/explore/locations/');
+      else if (!raw) go('/explore/');
       else if (tab === 'tags' || raw.startsWith('#')) go(`/explore/tags/${encodeURIComponent(raw.replace(/^#/, '').trim())}/`);
-      else if (tab === 'places') go('/explore/locations/');
       else go(`/${encodeURIComponent(raw.replace(/^@/, '').trim())}/`);
     };
-    searchPop.append(form, tabs, hint);
-    document.body.appendChild(searchPop);
+    pop.append(form, tabs, hint);
+    document.body.appendChild(pop);
     input.focus();
 
-    const onOutside = (e) => {
-      if (!searchPop) { removeEventListener('mousedown', onOutside); return; }
-      if (!searchPop.contains(e.target) && !navEl?.contains(e.target)) { closeSearchPop(); removeEventListener('mousedown', onOutside); }
+    searchOutsideFn = (e) => {
+      if (!searchPop) { closeSearchPop(); return; }
+      if (!searchPop.contains(e.target) && !navEl?.contains(e.target)) closeSearchPop();
     };
-    setTimeout(() => addEventListener('mousedown', onOutside), 0);
+    searchOutsideTimer = setTimeout(() => {
+      searchOutsideTimer = 0;
+      if (searchPop === pop && searchOutsideFn) addEventListener('mousedown', searchOutsideFn);
+    }, 0);
   };
 
   const go = (path) => {
@@ -913,7 +1020,7 @@
   const reportAccountName = (name) => {
     if (!name || name === reportedUser || !RE_VALID_USER.test(name)) return;
     reportedUser = name;
-    try { if (RE_IG_HOST.test(location.hostname)) location.href = 'gridview-user://set?u=' + encodeURIComponent(name); } catch {}
+    if (RE_IG_HOST.test(location.hostname)) sendScheme('gridview-user://set?u=' + encodeURIComponent(name));
   };
 
   const goMine = (suffix) => {
@@ -928,7 +1035,7 @@
     const c = findCreateControl();
     setShellMode('page');
     if (!c) return toast('Không tìm thấy nút Tạo, hãy bấm trên menu Instagram');
-    setTimeout(() => c.dispatchEvent(new MouseEvent('click', { bubbles: true })), 80);
+    setTimeout(() => c.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window })), 80);
   };
 
   // --- Extraction ---
@@ -1058,18 +1165,28 @@
     if (item.info?.caption) body.appendChild(el('p', 'gv-modal-caption', item.info.caption));
     else body.appendChild(el('span', 'gv-empty-meta', 'Không có chú thích cho bài viết này'));
 
+    const appendCommentEl = (list, c) => {
+      const row = el('div', 'gv-modal-comment');
+      if (c.author) row.appendChild(el('b', '', c.author));
+      row.appendChild(document.createTextNode(c.text));
+      if (c.time) row.appendChild(el('span', 'gv-time', c.time));
+      list.appendChild(row);
+    };
     const liveComments = readComments(findArticleFor(item), item.info?.author, item.info?.caption);
-    if (liveComments.length) {
-      const list = el('div', 'gv-modal-comments');
-      for (let i = 0; i < liveComments.length; i++) {
-        const c = liveComments[i];
-        const row = el('div', 'gv-modal-comment');
-        if (c.author) row.appendChild(el('b', '', c.author));
-        row.appendChild(document.createTextNode(c.text));
-        if (c.time) row.appendChild(el('span', 'gv-time', c.time));
-        list.appendChild(row);
+    const merged = [...liveComments];
+    const seenComments = new Set(liveComments.map((c) => `${c.author}:${c.text}`));
+    if (Array.isArray(item.localComments)) {
+      for (let i = 0; i < item.localComments.length; i++) {
+        const c = item.localComments[i];
+        const k = `${c.author}:${c.text}`;
+        if (!seenComments.has(k)) { seenComments.add(k); merged.push(c); }
       }
-      body.appendChild(list);
+    }
+    let commentsList = null;
+    if (merged.length) {
+      commentsList = el('div', 'gv-modal-comments');
+      for (let i = 0; i < merged.length; i++) appendCommentEl(commentsList, merged[i]);
+      body.appendChild(commentsList);
     }
 
     const foot = el('div', 'gv-modal-foot');
@@ -1093,13 +1210,37 @@
     const commentInput = document.createElement('input');
     commentInput.type = 'text'; commentInput.className = 'gv-comment-input';
     commentInput.placeholder = 'Viết bình luận…'; commentInput.setAttribute('aria-label', 'Viết bình luận');
-    form.append(commentInput, button({ label: 'Đăng', cls: 'gv-comment-send', title: 'Gửi bình luận', onclick: () => form.requestSubmit() }));
+    const sendBtn = button({ label: 'Đăng', cls: 'gv-comment-send', title: 'Gửi bình luận', onclick: () => form.requestSubmit() });
+    form.append(commentInput, sendBtn);
+    let sending = false;
     form.onsubmit = (e) => {
       e.preventDefault();
+      if (sending) return;
       const val = commentInput.value.trim();
       if (!val) return;
-      if (submitInlineComment(item, val)) { commentInput.value = ''; toast('Đã gửi bình luận'); }
-      else toast('Không tìm thấy ô bình luận trực tiếp, bấm "Xem chi tiết & bình luận"');
+      sending = true; sendBtn.disabled = true;
+      submitInlineComment(item, val, (ok, reason) => {
+        sending = false; sendBtn.disabled = false;
+        if (ok) {
+          const entry = { author: myName() || 'Bạn', text: val, time: 'Vừa xong' };
+          if (!Array.isArray(item.localComments)) item.localComments = [];
+          item.localComments.push(entry);
+          if (item.localComments.length > 10) item.localComments.shift();
+          item.comments = item.comments ? bumpCount(item.comments, 1) : '1';
+          setBtnLabel(commentDock, item.comments);
+          setBtnLabel(item.tileCommentBtn, item.comments);
+          if (!commentsList) { commentsList = el('div', 'gv-modal-comments'); body.appendChild(commentsList); }
+          appendCommentEl(commentsList, entry);
+          body.scrollTop = body.scrollHeight;
+          commentInput.value = '';
+          scheduleSave();
+          toast('Đã gửi bình luận');
+        } else if (reason === 'disabled') {
+          toast('Nút Đăng chưa sẵn sàng trên bài gốc, bấm "Xem chi tiết & bình luận"');
+        } else {
+          toast('Không tìm thấy ô bình luận trực tiếp, bấm "Xem chi tiết & bình luận"');
+        }
+      });
     };
 
     const sub = el('div', 'gv-modal-sublink');
@@ -1154,8 +1295,12 @@
     const commentBtn = button({ iconName: 'messages', label: item.comments || '', cls: 'gv-act', title: 'Bình luận (mở trong app)', onclick: () => triggerPostAction(item, 'comment', commentBtn) });
     const shareBtn = button({ iconName: 'share', label: item.shares || '', cls: 'gv-act', title: 'Sao chép liên kết chia sẻ', onclick: () => triggerPostAction(item, 'share', shareBtn) });
     leftActs.append(likeBtn, commentBtn, shareBtn);
+    item.tileLeftActs = leftActs;
+    item.tileCommentBtn = commentBtn;
+    item.tileShareBtn = shareBtn;
     if (item.hasRepost) {
       const repostBtn = button({ iconName: 'repost', label: item.reposts || '', cls: 'gv-act', title: 'Đăng lại', onclick: () => triggerPostAction(item, 'repost', repostBtn) });
+      item.tileRepostBtn = repostBtn;
       leftActs.appendChild(repostBtn);
     }
     const saveBtn = button({ iconName: 'saved', cls: `gv-act ${item.saved ? 'gv-act-saved' : ''}`.trim(), title: item.saved ? 'Bỏ lưu' : 'Lưu bài viết', onclick: () => triggerPostAction(item, 'save', saveBtn) });
@@ -1218,19 +1363,26 @@
   };
 
   const relinkArticles = () => {
+    let anyChanged = false;
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
-      if (it.article?.isConnected || !it.code) continue;
-      it.article = null;
-      const art = findArticleFor(it);
-      if (!art) continue;
-      const st = readPostState(art);
-      if (!it.likes && st.likes) it.likes = st.likes;
-      if (!it.comments && st.comments) it.comments = st.comments;
-      if (!it.reposts && st.reposts) it.reposts = st.reposts;
-      if (!it.shares && st.shares) it.shares = st.shares;
-      it.hasRepost = it.hasRepost || st.hasRepost;
+      if (!it.code) continue;
+      if (!it.article?.isConnected) {
+        it.article = null;
+        if (!findArticleFor(it)) continue;
+      }
+      const st = readPostState(it.article);
+      let changed = false;
+      if (st.likes && st.likes !== it.likes) { it.likes = st.likes; changed = true; }
+      if (st.comments && st.comments !== it.comments) { it.comments = st.comments; changed = true; }
+      if (st.reposts && st.reposts !== it.reposts) { it.reposts = st.reposts; changed = true; }
+      if (st.shares && st.shares !== it.shares) { it.shares = st.shares; changed = true; }
+      if (st.hasRepost && !it.hasRepost) { it.hasRepost = true; changed = true; }
+      if (st.liked !== it.liked) { it.liked = st.liked; changed = true; }
+      if (st.saved !== it.saved) { it.saved = st.saved; changed = true; }
+      if (changed) { syncTileState(it); anyChanged = true; }
     }
+    if (anyChanged) scheduleSave();
   };
 
   const collect = () => {
@@ -1371,8 +1523,14 @@
   };
   const toggleTheme = (btn) => {
     dark = !dark;
-    shell?.classList.toggle('gv-light', !dark);
-    gridLayer?.classList.toggle('gv-light', !dark);
+    const isLight = !dark;
+    shell?.classList.toggle('gv-light', isLight);
+    gridLayer?.classList.toggle('gv-light', isLight);
+    searchPop?.classList.toggle('gv-light', isLight);
+    viewer?.classList.toggle('gv-light', isLight);
+    if (shellMode === 'page' && RE_POST_DETAIL.test(location.pathname)) {
+      document.body.classList.toggle('gv-dark-bg', !isLight);
+    }
     if (btn) syncThemeIcon(btn);
     try { localStorage.setItem('gridview-theme', dark ? 'dark' : 'light'); } catch {}
   };
@@ -1433,15 +1591,19 @@
   };
 
   const hideIgChromeOnPost = () => {
-    const navIcons = document.querySelectorAll('svg[aria-label="Home"],svg[aria-label="Trang chủ"],svg[aria-label="Instagram"]');
-    for (let i = 0; i < navIcons.length; i++) {
-      if (insideOurs(navIcons[i])) continue;
-      let cur = navIcons[i].parentElement;
+    const candidates = document.querySelectorAll('svg[aria-label], svg title, a[aria-label]');
+    for (let i = 0; i < candidates.length; i++) {
+      const node = candidates[i];
+      if (insideOurs(node)) continue;
+      const label = node.tagName === 'TITLE' ? (node.textContent || '') : (node.getAttribute?.('aria-label') || '');
+      if (!RE_SIDEBAR_LABEL.test(label.trim())) continue;
+      let cur = node.parentElement;
       for (let d = 0; d < 12 && cur && cur !== document.body; d++) {
+        if (cur.tagName === 'MAIN' || insideOurs(cur)) break;
         const cs = getComputedStyle(cur);
-        if (cs.position === 'fixed') {
+        if (cs.position === 'fixed' || cs.position === 'sticky') {
           const r = cur.getBoundingClientRect();
-          if (r.left <= 4 && r.width > 40 && r.width <= 360 && r.height > 300) { cur.classList.add('gv-ig-hide'); break; }
+          if (r.left <= 8 && r.width >= 48 && r.width <= 360 && r.height >= 300) { cur.classList.add('gv-ig-hide'); break; }
         }
         cur = cur.parentElement;
       }
@@ -1451,7 +1613,7 @@
       const b = btns[i];
       if (insideOurs(b) || !RE_MSG_PILL.test((b.textContent || '').trim())) continue;
       const r = b.getBoundingClientRect();
-      if (r.right > innerWidth - 160 && r.bottom > innerHeight - 160 && r.width < 320) b.classList.add('gv-ig-hide');
+      if (r.right > innerWidth - 180 && r.bottom > innerHeight - 180 && r.width < 320) b.classList.add('gv-ig-hide');
     }
   };
 
@@ -1558,6 +1720,7 @@
       hideViewer(); closeSearchPop(); clearIgChromeHide();
       gridLayer?.remove(); shell?.remove();
       gridLayer = grid = tray = contextBar = moreBtn = shell = barEl = navEl = countEl = toggleBtn = pauseBtn = null;
+      gridPath = ''; savedScrollTop = 0;
       document.body.classList.remove('gv-page-active', 'gv-page-stories', 'gv-post-detail', 'gv-dark-bg');
       shellMode = 'none';
       return;
@@ -1579,12 +1742,23 @@
     if (nextMode === 'grid') {
       clearIgChromeHide();
       ensureGridLayer();
+      const sameRoute = gridPath === location.pathname && items.length > 0;
       gridLayer.style.display = '';
-      renderContextBar(); resetGridData();
-      const restored = restoreSnapshot();
-      layout();
-      if (!paused || !restored) collect();
+      if (sameRoute) {
+        layout();
+        if (savedScrollTop > 0) requestAnimationFrame(() => { if (gridLayer) gridLayer.scrollTop = savedScrollTop; });
+        if (paused) relinkArticles();
+        else collect();
+      } else {
+        gridPath = location.pathname;
+        savedScrollTop = 0;
+        renderContextBar(); resetGridData();
+        const restored = restoreSnapshot();
+        layout();
+        if (!paused || !restored) collect();
+      }
     } else {
+      if (gridLayer && gridLayer.style.display !== 'none') savedScrollTop = gridLayer.scrollTop;
       saveSnapshot(); hideViewer();
       if (gridLayer) gridLayer.style.display = 'none';
       if (isPostDetail) { hideIgChromeOnPost(); setTimeout(hideIgChromeOnPost, 450); }
@@ -1663,6 +1837,10 @@
   // --- Event listeners (keyboard + SPA navigation + MutationObserver) ---
   addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && searchPop) { e.preventDefault(); closeSearchPop(); return; }
+    if (e.key === 'Escape' && !viewer) {
+      const diag = document.querySelector('.gv-modal');
+      if (diag) { e.preventDefault(); diag.remove(); return; }
+    }
     if (!viewer) return;
     const tag = document.activeElement?.tagName;
     if ((tag === 'INPUT' || tag === 'TEXTAREA') && e.key !== 'Escape') return;
@@ -1697,9 +1875,16 @@
       }
     });
     observer.observe(document.body, { childList: true, subtree: true });
-    // Calm safety heartbeat only for edge cases (e.g. image naturalWidth load events)
+    // Wake immediately when Instagram images finish decoding (naturalWidth becomes > 0)
+    document.addEventListener('load', (e) => {
+      const t = e.target;
+      if (t && t.tagName === 'IMG' && !insideOurs(t)) scheduleWork();
+    }, true);
+    // Calm safety heartbeat for edge cases (e.g. deferred image decode or route promotion)
     safetyTimer = setInterval(() => {
-      if (!document.hidden && shellMode === 'grid' && !paused) collect();
+      if (document.hidden) return;
+      if (shellMode === 'grid' && !paused) collect();
+      else if (shellMode === 'page') syncShell();
     }, 2500);
   };
 
@@ -1717,6 +1902,12 @@
     toast,
     save,
     resize,
+    goHome: () => { closeSearchPop(); rememberGrid(true); go('/'); },
+    reload: () => {
+      if (paused) return toast('Đang tạm dừng làm mới, bấm Tiếp tục trước khi tải lại');
+      try { sessionStorage.removeItem(cacheKey()); } catch {}
+      location.reload();
+    },
     stats: () => ({ mode: shellMode, items: items.length, seen: seen.size, stories: stories.size, paused, runs: statsRuns, mutations: statsMutations }),
     toggle: () => {
       if (shellMode === 'grid') { rememberGrid(false); setShellMode('page'); }

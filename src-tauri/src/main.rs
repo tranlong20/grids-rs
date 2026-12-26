@@ -172,7 +172,7 @@ fn open_dm_drawer(app: &AppHandle, n: u8) -> tauri::Result<()> {
         ) {
             let x = pos.x + size.width as i32 - (420.0 * scale) as i32 - (16.0 * scale) as i32;
             let y = pos.y + (60.0 * scale) as i32;
-            let _ = window.set_position(tauri::PhysicalPosition::new(x.max(0), y.max(0)));
+            let _ = window.set_position(tauri::PhysicalPosition::new(x.max(pos.x), y.max(pos.y)));
         }
     }
     Ok(())
@@ -309,8 +309,8 @@ fn on_menu(app: &AppHandle, id: &str) -> tauri::Result<()> {
         "bigger" => "window.__gridview?.resize(40)",
         "smaller" => "window.__gridview?.resize(-40)",
         "save" => "window.__gridview?.save()",
-        "home" => "location.assign('https://www.instagram.com/')",
-        "reload" => "location.reload()",
+        "home" => "window.__gridview?.goHome ? window.__gridview.goHome() : location.assign('https://www.instagram.com/')",
+        "reload" => "window.__gridview?.reload ? window.__gridview.reload() : location.reload()",
         _ => return Ok(()),
     };
     let focused = app
@@ -326,6 +326,7 @@ fn on_menu(app: &AppHandle, id: &str) -> tauri::Result<()> {
 fn main() {
     tauri::Builder::default()
         .manage(AccountNames::default())
+        .manage(notify::UnreadCounts::default())
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let handle = app.handle();

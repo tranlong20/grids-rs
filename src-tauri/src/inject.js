@@ -153,6 +153,8 @@
   let reportedUser = '';
   let statsRuns = 0;
   let statsMutations = 0;
+  let seekingArticle = false;
+  let lastLikeError = '';
   const schemeQueue = [];
   let schemeTimer = 0;
 
@@ -551,6 +553,7 @@
           isVideo: it.isVideo, videoUrl: it.videoUrl, isCarousel: it.isCarousel,
           liked: it.liked, saved: it.saved, hasRepost: it.hasRepost,
           likes: it.likes, comments: it.comments, reposts: it.reposts, shares: it.shares,
+          feedScrollY: typeof it.feedScrollY === 'number' ? it.feedScrollY : undefined,
           localComments: Array.isArray(it.localComments) ? it.localComments.slice(-10) : undefined,
         };
       }
@@ -618,10 +621,11 @@
   };
 
   const isMainActionButton = (node) => {
-    if (!node || node.closest('header') || node.closest('form')) return false;
+    if (!node || node.closest('header') || node.closest('form') || node.closest('ul')) return false;
     const svg = node.querySelector('svg');
     if (!svg) return false;
-    const w = parseFloat(svg.getAttribute('width') || '24');
+    const r = svg.getBoundingClientRect?.();
+    const w = (r && r.width > 0) ? r.width : parseFloat(svg.getAttribute('width') || '24');
     return !(w > 0 && w < 18);
   };
 
@@ -630,7 +634,7 @@
     const sections = article.getElementsByTagName('section');
     for (let i = 0; i < sections.length; i++) {
       const btns = [...sections[i].querySelectorAll('button,[role="button"],a[role="button"]')].filter(isMainActionButton);
-      if (btns.length >= 3 && btns.length <= 8) return btns;
+      if (btns.length >= 3 && btns.length <= 12) return btns;
     }
     const allBtns = [...article.querySelectorAll('button,[role="button"]')].filter(isMainActionButton);
     const known = allBtns.find((b) => {
@@ -641,7 +645,7 @@
       let row = known.parentElement;
       for (let i = 0; i < 6 && row && row !== article; i++) {
         const g = [...row.querySelectorAll('button,[role="button"]')].filter(isMainActionButton);
-        if (g.length >= 3 && g.length <= 8) return g;
+        if (g.length >= 3 && g.length <= 12) return g;
         row = row.parentElement;
       }
     }
@@ -655,10 +659,24 @@
     for (let i = 0; i < controls.length; i++) {
       if (pat.test(labelOfControl(controls[i]))) return controls[i];
     }
-    const allBtns = article.querySelectorAll('button,[role="button"]');
+    const allBtns = article.querySelectorAll('button,[role="button"],a[role="button"]');
     for (let i = 0; i < allBtns.length; i++) {
       const b = allBtns[i];
       if (isMainActionButton(b) && pat.test(labelOfControl(b))) return b;
+    }
+    // Deep SVG label scan catches wrappers where outer div does not carry aria-label
+    const svgs = article.querySelectorAll('svg');
+    for (let i = 0; i < svgs.length; i++) {
+      const svg = svgs[i];
+      if (svg.closest('header') || svg.closest('form') || svg.closest('ul')) continue;
+      const r = svg.getBoundingClientRect?.();
+      const w = (r && r.width > 0) ? r.width : parseFloat(svg.getAttribute('width') || '24');
+      if (w > 0 && w < 18) continue;
+      const label = `${svg.getAttribute('aria-label') || ''} ${svg.querySelector('title')?.textContent || ''}`.trim();
+      if (label && pat.test(label)) {
+        const ctrl = svg.closest('button,[role="button"],a[role="button"]');
+        if (ctrl && !ctrl.closest('header') && !ctrl.closest('form') && !ctrl.closest('ul')) return ctrl;
+      }
     }
     if (controls.length >= 3) {
       if (kind === 'like') return controls[0];
@@ -756,19 +774,75 @@
     return out;
   };
 
+  const hasShortcodeBoundary = (href, code) => {
+    const idx = href.indexOf('/' + code);
+    if (idx === -1) return false;
+    const next = href.charAt(idx + 1 + code.length);
+    return next === '' || next === '/' || next === '?' || next === '#';
+  };
+
   const findArticleFor = (item) => {
     if (item.article) {
       if (item.article.isConnected) return item.article;
       item.article = null; // Free detached DOM subtree for GC
     }
     if (!item.code) return null;
-    const links = document.querySelectorAll(`a[href*="/${item.code}/"]`);
+    const links = document.querySelectorAll(`a[href*="/${item.code}"]`);
     for (let i = 0; i < links.length; i++) {
       if (insideOurs(links[i])) continue;
+      if (!hasShortcodeBoundary(links[i].getAttribute('href') || '', item.code)) continue;
       const art = links[i].closest('article');
       if (art) { item.article = art; return art; }
     }
     return null;
+  };
+
+  const dispatchRealClick = (node) => {
+    const target = node?.closest?.('button,[role="button"],a[role="button"]') || node;
+    if (!target) return;
+    const opts = { bubbles: true, cancelable: true, view: window };
+    try {
+      if (typeof PointerEvent === 'function') {
+        target.dispatchEvent(new PointerEvent('pointerdown', opts));
+      }
+      target.dispatchEvent(new MouseEvent('mousedown', opts));
+      if (typeof PointerEvent === 'function') {
+        target.dispatchEvent(new PointerEvent('pointerup', opts));
+      }
+      target.dispatchEvent(new MouseEvent('mouseup', opts));
+    } catch {}
+    target.click();
+  };
+
+  // Remount virtualized Instagram <article> silently by seeking the hidden underlying feed.
+  const ensureArticle = (item, cb) => {
+    const live = findArticleFor(item);
+    if (live) { cb(live, null, ''); return; }
+    if (typeof item.feedScrollY !== 'number' || seekingArticle) {
+      cb(null, null, typeof item.feedScrollY !== 'number' ? 'no-article' : 'busy');
+      return;
+    }
+    const scroller = document.scrollingElement || document.documentElement;
+    const prevY = scroller.scrollTop;
+    seekingArticle = true;
+    const restore = () => {
+      try {
+        window.scrollTo(0, prevY);
+        window.dispatchEvent(new Event('scroll'));
+      } catch {}
+      seekingArticle = false;
+    };
+    window.scrollTo(0, Math.max(0, item.feedScrollY));
+    window.dispatchEvent(new Event('scroll'));
+    let tries = 0;
+    const attempt = () => {
+      tries += 1;
+      const found = findArticleFor(item);
+      if (found) { cb(found, restore, ''); return; }
+      if (tries >= 4) { restore(); cb(null, null, 'unmounted'); return; }
+      setTimeout(attempt, 130);
+    };
+    setTimeout(attempt, 130);
   };
 
   const bumpCount = (raw, delta) => {
@@ -826,37 +900,42 @@
   };
 
   const submitInlineComment = (item, text, onDone) => {
-    const art = findArticleFor(item);
-    const ta = art?.querySelector('textarea');
-    if (!ta) { onDone?.(false, 'missing'); return false; }
-    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
-    if (setter) setter.call(ta, text); else ta.value = text;
-    ta.dispatchEvent(new Event('input', { bubbles: true }));
-    ta.dispatchEvent(new Event('change', { bubbles: true }));
-    const form = ta.closest('form');
-    if (!form) { onDone?.(false, 'missing'); return false; }
-    setTimeout(() => {
-      const btns = form.querySelectorAll('button,[role="button"]');
-      let postBtn = null;
-      for (let i = 0; i < btns.length; i++) {
-        if (RE_POST_BTN.test(btns[i].textContent.trim())) { postBtn = btns[i]; break; }
-      }
-      if (postBtn) {
-        if (postBtn.disabled || postBtn.getAttribute('aria-disabled') === 'true') {
-          onDone?.(false, 'disabled');
+    ensureArticle(item, (art, restore, reason) => {
+      const ta = art?.querySelector('textarea');
+      if (!ta) { restore?.(); onDone?.(false, reason || 'missing'); return; }
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+      if (setter) setter.call(ta, text); else ta.value = text;
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      ta.dispatchEvent(new Event('change', { bubbles: true }));
+      const form = ta.closest('form');
+      if (!form) { restore?.(); onDone?.(false, 'missing'); return; }
+      setTimeout(() => {
+        const btns = form.querySelectorAll('button,[role="button"]');
+        let postBtn = null;
+        for (let i = 0; i < btns.length; i++) {
+          if (RE_POST_BTN.test(btns[i].textContent.trim())) { postBtn = btns[i]; break; }
+        }
+        if (postBtn) {
+          if (postBtn.disabled || postBtn.getAttribute('aria-disabled') === 'true') {
+            restore?.();
+            onDone?.(false, 'disabled');
+            return;
+          }
+          dispatchRealClick(postBtn);
+          if (restore) setTimeout(restore, 160);
+          onDone?.(true);
           return;
         }
-        postBtn.click();
-        onDone?.(true);
-        return;
-      }
-      if (form.requestSubmit) {
-        form.requestSubmit();
-        onDone?.(true);
-        return;
-      }
-      onDone?.(false, 'missing');
-    }, 80);
+        if (form.requestSubmit) {
+          form.requestSubmit();
+          if (restore) setTimeout(restore, 160);
+          onDone?.(true);
+          return;
+        }
+        restore?.();
+        onDone?.(false, 'missing');
+      }, 80);
+    });
     return true;
   };
 
@@ -864,45 +943,61 @@
     const idx = items.indexOf(item);
     if (kind === 'comment') { if (idx >= 0) showViewer(idx, true); return; }
     if (kind === 'share') { copyPostLink(item.link); return; }
-    const art = findArticleFor(item);
-    const ctrl = findActionBtn(art, kind);
-    if (!ctrl) {
-      toast('Không tìm thấy nút tương tác trên bài gốc, bấm "Xem chi tiết & bình luận"');
-      if (idx >= 0 && !viewer) showViewer(idx, false);
-      return;
-    }
-    ctrl.click();
-    if (kind === 'like') {
-      item.liked = !item.liked;
-      item.likes = bumpCount(item.likes, item.liked ? 1 : -1);
-      const sync = (b) => {
-        if (!b) return;
-        b.classList.toggle('gv-act-liked', item.liked);
-        const lt = item.liked ? 'Bỏ thích' : 'Thích bài viết';
-        b.title = lt; b.setAttribute('aria-label', lt);
-        setBtnLabel(b, item.likes || '');
-      };
-      sync(btnNode); sync(item.tileLikeBtn);
-      scheduleSave();
-      toast(item.liked ? 'Đã thích bài viết' : 'Đã bỏ thích');
-    } else if (kind === 'save') {
-      item.saved = !item.saved;
-      const sync = (b) => {
-        if (!b) return;
-        b.classList.toggle('gv-act-saved', item.saved);
-        const st = item.saved ? 'Bỏ lưu' : 'Lưu bài viết';
-        b.title = st; b.setAttribute('aria-label', st);
-      };
-      sync(btnNode); sync(item.tileSaveBtn);
-      scheduleSave();
-      toast(item.saved ? 'Đã lưu bài viết' : 'Đã bỏ lưu');
-    } else if (kind === 'repost') {
-      item.reposts = bumpCount(item.reposts, 1);
-      setBtnLabel(btnNode, item.reposts || '');
-      if (btnNode !== item.tileRepostBtn) setBtnLabel(item.tileRepostBtn, item.reposts || '');
-      scheduleSave();
-      toast('Đã gửi thao tác đăng lại');
-    }
+    if (item._acting) return;
+    item._acting = true;
+    ensureArticle(item, (art, restore, reason) => {
+      try {
+        if (!art) {
+          lastLikeError = `${kind}:${reason || 'missing'}`;
+          if (reason === 'busy') return toast('Đang xử lý bài trước đó, thử lại sau 1 giây');
+          if (reason === 'no-article') return toast('Trang này xem dạng lưới nhanh, hãy bấm mở chi tiết bài để tương tác');
+          return toast('Bài viết đã bị gỡ khỏi bảng tin, hãy mở chi tiết bài để tương tác');
+        }
+        const ctrl = findActionBtn(art, kind);
+        if (!ctrl) {
+          lastLikeError = `${kind}:no-btn`;
+          restore?.();
+          toast('Không tìm thấy nút tương tác trên bài gốc, bấm "Xem chi tiết & bình luận"');
+          return;
+        }
+        lastLikeError = '';
+        dispatchRealClick(ctrl);
+        if (restore) setTimeout(restore, 160);
+        if (kind === 'like') {
+          item.liked = !item.liked;
+          item.likes = bumpCount(item.likes, item.liked ? 1 : -1);
+          const sync = (b) => {
+            if (!b) return;
+            b.classList.toggle('gv-act-liked', item.liked);
+            const lt = item.liked ? 'Bỏ thích' : 'Thích bài viết';
+            b.title = lt; b.setAttribute('aria-label', lt);
+            setBtnLabel(b, item.likes || '');
+          };
+          sync(btnNode); sync(item.tileLikeBtn);
+          scheduleSave();
+          toast(item.liked ? 'Đã thích bài viết' : 'Đã bỏ thích');
+        } else if (kind === 'save') {
+          item.saved = !item.saved;
+          const sync = (b) => {
+            if (!b) return;
+            b.classList.toggle('gv-act-saved', item.saved);
+            const st = item.saved ? 'Bỏ lưu' : 'Lưu bài viết';
+            b.title = st; b.setAttribute('aria-label', st);
+          };
+          sync(btnNode); sync(item.tileSaveBtn);
+          scheduleSave();
+          toast(item.saved ? 'Đã lưu bài viết' : 'Đã bỏ lưu');
+        } else if (kind === 'repost') {
+          item.reposts = bumpCount(item.reposts, 1);
+          setBtnLabel(btnNode, item.reposts || '');
+          if (btnNode !== item.tileRepostBtn) setBtnLabel(item.tileRepostBtn, item.reposts || '');
+          scheduleSave();
+          toast('Đã gửi thao tác đăng lại');
+        }
+      } finally {
+        item._acting = false;
+      }
+    });
   };
 
   // --- Navigation & Shell actions ---
@@ -1332,11 +1427,16 @@
   };
 
   const scrollFeed = (nudge) => {
+    if (seekingArticle) return;
     const scroller = document.scrollingElement || document.documentElement;
     const maxTop = Math.max(0, scroller.scrollHeight - innerHeight);
     if (nudge && scroller.scrollTop >= maxTop - 80 && maxTop > 200) {
       window.scrollTo(0, Math.max(0, maxTop - 280));
-      setTimeout(() => { window.scrollTo(0, document.documentElement.scrollHeight); window.dispatchEvent(new Event('scroll')); }, 90);
+      setTimeout(() => {
+        if (seekingArticle) return;
+        window.scrollTo(0, document.documentElement.scrollHeight);
+        window.dispatchEvent(new Event('scroll'));
+      }, 90);
     } else {
       window.scrollTo(0, Math.min(scroller.scrollHeight, scroller.scrollTop + innerHeight * 0.9));
       window.dispatchEvent(new Event('scroll'));
@@ -1350,7 +1450,7 @@
   };
 
   const loadMore = (manual = false) => {
-    if (shellMode !== 'grid' || !gridLayer || (paused && !manual)) return;
+    if (shellMode !== 'grid' || !gridLayer || seekingArticle || (paused && !manual)) return;
     const now = Date.now();
     const waitMs = stallCount > 0 ? 1200 : 850;
     if (manual) stallCount = 0;
@@ -1386,12 +1486,13 @@
   };
 
   const collect = () => {
-    if (shellMode !== 'grid' || !gridLayer || document.hidden) return;
+    if (shellMode !== 'grid' || !gridLayer || document.hidden || seekingArticle) return;
     statsRuns += 1;
     if (paused && items.length > 0) { relinkArticles(); return; }
     const before = items.length;
     collectStories();
     const imgs = postImages();
+    const scroller = document.scrollingElement || document.documentElement;
     for (let i = 0; i < imgs.length; i++) {
       const img = imgs[i];
       const url = sourceOf(img);
@@ -1406,8 +1507,14 @@
       if (code) seenPosts.add(code);
       const videoEl = article?.querySelector('video') || anchor?.querySelector('video');
       const st = readPostState(article);
+      let feedScrollY;
+      if (article) {
+        const rect = article.getBoundingClientRect?.();
+        feedScrollY = rect ? Math.max(0, scroller.scrollTop + rect.top - innerHeight * 0.2) : scroller.scrollTop;
+      }
       addTile({
         url, link, code, article, info: details(article),
+        feedScrollY,
         isVideo: !!videoEl || (link || '').includes('/reel/'),
         videoUrl: sourceOf(videoEl),
         isCarousel: !!article?.querySelector(RE_CAROUSEL),
@@ -1800,6 +1907,8 @@
       `tài khoản: ${myName() ? 'có' : 'không'}`,
       `nút tạo: ${findCreateControl() ? 'có' : 'không'}`,
       `nút thích DOM: ${items.filter((i) => findActionBtn(findArticleFor(i), 'like')).length}/${items.length}`,
+      `có feedScrollY: ${items.filter((i) => typeof i.feedScrollY === 'number').length}/${items.length}`,
+      `lỗi tương tác cuối: ${lastLikeError || 'không có'}`,
       `nút lưu DOM: ${items.filter((i) => findActionBtn(findArticleFor(i), 'save')).length}/${items.length}`,
       `ô bình luận DOM: ${items.filter((i) => findArticleFor(i)?.querySelector('textarea')).length}/${items.length}`,
       `nhãn nút bài đầu: ${actionRowControls(articles[0]).map((b) => labelOfControl(b) || '?').join(' | ') || 'không có'}`,

@@ -80,6 +80,8 @@
     share: "<path d=\"M10.03 15.76a3 3 0 0 0-1.8-1.8l-5.71-2.08a1 1 0 0 1 .1-1.8l17-7a1 1 0 0 1 1.3 1.3l-7 17a1 1 0 0 1-1.86-.04z\" /> <path d=\"M20.7 3.3 9.34 14.66\" />",
     repost: "<path d=\"m2 9 3-3 3 3\" /> <path d=\"M13 18H7a2 2 0 0 1-2-2V6\" /> <path d=\"m22 15-3 3-3-3\" /> <path d=\"M11 6h6a2 2 0 0 1 2 2v10\" />",
     video: "<path d=\"M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z\" />",
+    chevronDown: "<path d=\"m6 9 6 6 6-6\" />",
+    check: "<path d=\"M20 6 9 17l-5-5\" />",
   };
   const iconCache = new Map();
   const icon = (name, px = 16, stroke = 1.7) => {
@@ -135,6 +137,11 @@
   let searchPop = null;
   let searchOutsideFn = null;
   let searchOutsideTimer = 0;
+  let acctPop = null;
+  let acctBtn = null;
+  let acctOutsideFn = null;
+  let acctOutsideTimer = 0;
+  let accountsState = { current: 1, max: 9, items: [] };
   let observer = null;
   let collectRaf = 0;
   let collectTimer = 0;
@@ -277,6 +284,43 @@
   .gv-vars .gv-stab{height:28px;padding:0 6px;font-size:12px;border-radius:7px;color:var(--gv-muted)}
   .gv-vars .gv-stab-on{background:var(--gv-accent);color:var(--gv-accent-ink)}
   .gv-search-hint{font-size:12px;color:var(--gv-muted);padding:0 2px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+
+  .gv-vars .gv-acct-btn{width:28px;min-width:28px;padding:0;margin-left:-2px}
+  .gv-acct-pop{
+    position:fixed;top:70px;left:50%;z-index:2147483647;
+    width:276px;max-width:calc(100vw - 24px);padding:8px;border-radius:16px;
+    background:var(--gv-glass-strong);backdrop-filter:blur(28px) saturate(180%);-webkit-backdrop-filter:blur(28px) saturate(180%);
+    border:1px solid var(--gv-rim);box-shadow:var(--gv-shadow),var(--gv-specular);
+    display:flex;flex-direction:column;gap:4px;animation:gv-fade 150ms var(--gv-ease);
+  }
+  .gv-acct-head{font-size:11px;font-weight:600;letter-spacing:0.03em;text-transform:uppercase;color:var(--gv-muted);padding:6px 10px 4px}
+  .gv-vars .gv-acct-row{
+    width:100%;height:auto;min-height:46px;padding:8px 10px;border-radius:10px;
+    display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;
+    color:var(--gv-text);border:1px solid transparent;background:transparent;
+  }
+  .gv-vars .gv-acct-row:hover{background:var(--gv-chip-hover)}
+  .gv-vars .gv-acct-row-on{background:var(--gv-accent-soft);border-color:color-mix(in srgb,var(--gv-accent) 28%,transparent)}
+  .gv-acct-left{display:flex;align-items:center;gap:10px;min-width:0;flex:1}
+  .gv-acct-avatar{
+    width:30px;height:30px;border-radius:50%;flex:none;
+    display:flex;align-items:center;justify-content:center;
+    font-size:12px;font-weight:600;color:var(--gv-text-2);
+    background:var(--gv-chip);border:1px solid var(--gv-hairline);
+  }
+  .gv-acct-row-on .gv-acct-avatar{background:var(--gv-accent);color:var(--gv-accent-ink);border-color:transparent}
+  .gv-acct-meta{display:flex;flex-direction:column;min-width:0;gap:1px}
+  .gv-acct-name{font-size:13px;font-weight:600;color:var(--gv-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .gv-acct-sub{font-size:11.5px;color:var(--gv-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .gv-acct-right{display:flex;align-items:center;gap:6px;flex:none;color:var(--gv-muted);font-size:11px;font-variant-numeric:tabular-nums}
+  .gv-acct-check{color:var(--gv-accent-text);display:flex;align-items:center}
+  .gv-acct-sep{height:1px;background:var(--gv-hairline);margin:4px 6px}
+  .gv-vars .gv-acct-add{
+    width:100%;height:36px;padding:0 10px;border-radius:10px;justify-content:flex-start;gap:8px;
+    color:var(--gv-accent-text);font-weight:500;
+  }
+  .gv-vars .gv-acct-add:hover{background:var(--gv-accent-soft);color:var(--gv-accent-text)}
+  .gv-vars .gv-acct-add:disabled{opacity:.45;cursor:default}
 
   .gv-stories-wrap{max-width:1600px;margin:0 auto;padding:4px 16px 12px}
   .gv-stories-wrap:has(.gv-stories:empty){display:none}
@@ -447,7 +491,7 @@
     setTimeout(() => box.remove(), 2600);
   };
 
-  const insideOurs = (n) => !!(n && (shell?.contains(n) || gridLayer?.contains(n) || viewer?.contains(n) || searchPop?.contains(n)));
+  const insideOurs = (n) => !!(n && (shell?.contains(n) || gridLayer?.contains(n) || viewer?.contains(n) || searchPop?.contains(n) || acctPop?.contains(n)));
 
   const sourceOf = (m) => {
     if (!m) return null;
@@ -1034,6 +1078,126 @@
   };
 
   // --- Navigation & Shell actions ---
+  const closeAcctPop = () => {
+    if (acctOutsideTimer) { clearTimeout(acctOutsideTimer); acctOutsideTimer = 0; }
+    if (acctOutsideFn) { removeEventListener('mousedown', acctOutsideFn); acctOutsideFn = null; }
+    acctPop?.remove();
+    acctPop = null;
+    acctBtn?.setAttribute('aria-expanded', 'false');
+  };
+
+  const renderAcctPop = () => {
+    if (!acctPop) return;
+    acctPop.replaceChildren();
+    acctPop.appendChild(el('div', 'gv-acct-head', 'Chuyển tài khoản'));
+    const fallbackUser = myName();
+    const list = (Array.isArray(accountsState.items) && accountsState.items.length)
+      ? accountsState.items
+      : [{ id: 1, username: fallbackUser, label: fallbackUser ? `Tài khoản 1 (@${fallbackUser})` : 'Tài khoản 1' }];
+    const currentId = accountsState.current || 1;
+    const maxCount = accountsState.max || 9;
+
+    for (let i = 0; i < list.length; i++) {
+      const acc = list[i];
+      const active = acc.id === currentId;
+      const row = el('button', active ? 'gv-acct-row gv-acct-row-on' : 'gv-acct-row');
+      row.type = 'button';
+      row.setAttribute('role', 'menuitemradio');
+      row.setAttribute('aria-checked', String(active));
+      const left = el('div', 'gv-acct-left');
+      const avText = acc.username ? acc.username.slice(0, 1).toUpperCase() : String(acc.id);
+      left.appendChild(el('span', 'gv-acct-avatar', avText));
+      const meta = el('div', 'gv-acct-meta');
+      meta.append(
+        el('span', 'gv-acct-name', `Tài khoản ${acc.id}`),
+        el('span', 'gv-acct-sub', acc.username ? `@${acc.username}` : 'Chưa đăng nhập / đang tải'),
+      );
+      left.appendChild(meta);
+      const right = el('div', 'gv-acct-right');
+      right.appendChild(el('span', '', `⌘${acc.id}`));
+      if (active) {
+        const chk = el('span', 'gv-acct-check');
+        chk.appendChild(icon('check', 15, 2));
+        right.appendChild(chk);
+      }
+      row.append(left, right);
+      row.onclick = (e) => {
+        e.stopPropagation();
+        closeAcctPop();
+        if (!active && RE_IG_HOST.test(location.hostname)) {
+          sendScheme(`gridview-acct://switch?id=${acc.id}`);
+        } else if (!active) {
+          toast(`Chuyển sang Tài khoản ${acc.id}`);
+        }
+      };
+      acctPop.appendChild(row);
+    }
+    acctPop.appendChild(el('div', 'gv-acct-sep'));
+    const addBtn = button({
+      iconName: 'plus',
+      label: list.length >= maxCount ? `Đã đạt tối đa ${maxCount} tài khoản` : 'Thêm tài khoản',
+      cls: 'gv-acct-add',
+      title: 'Đăng nhập thêm tài khoản Instagram riêng biệt',
+      onclick: () => {
+        if (list.length >= maxCount) return;
+        closeAcctPop();
+        if (RE_IG_HOST.test(location.hostname)) sendScheme('gridview-acct://add');
+        else toast('Đang mở cửa sổ đăng nhập tài khoản mới');
+      },
+    });
+    if (list.length >= maxCount) addBtn.disabled = true;
+    acctPop.appendChild(addBtn);
+  };
+
+  const syncAcctBtnTitle = () => {
+    if (!acctBtn) return;
+    const active = accountsState.items?.find((a) => a.id === accountsState.current);
+    const label = active?.username
+      ? `Chuyển tài khoản (đang ở @${active.username})`
+      : `Chuyển tài khoản (Tài khoản ${accountsState.current || 1})`;
+    acctBtn.title = label;
+    acctBtn.setAttribute('aria-label', label);
+  };
+
+  const setAccounts = (data) => {
+    if (!data || typeof data !== 'object') return;
+    accountsState = {
+      current: Number(data.current) || 1,
+      max: Number(data.max) || 9,
+      items: Array.isArray(data.items) ? data.items : [],
+    };
+    syncAcctBtnTitle();
+    if (acctPop) renderAcctPop();
+  };
+
+  const openAcctPop = () => {
+    if (acctPop) { closeAcctPop(); return; }
+    closeSearchPop();
+    ensureShell();
+    if (RE_IG_HOST.test(location.hostname)) sendScheme('gridview-acct://list');
+    const pop = el('div', dark ? 'gv-vars gv-acct-pop' : 'gv-vars gv-light gv-acct-pop');
+    pop.setAttribute('role', 'menu');
+    pop.setAttribute('aria-label', 'Chuyển tài khoản Instagram');
+    acctPop = pop;
+    renderAcctPop();
+    document.body.appendChild(pop);
+    if (acctBtn) {
+      acctBtn.setAttribute('aria-expanded', 'true');
+      const r = acctBtn.getBoundingClientRect();
+      const left = Math.min(Math.max(12, r.right - 276), Math.max(12, innerWidth - 288));
+      pop.style.left = `${left}px`;
+      pop.style.top = `${Math.max(62, r.bottom + 12)}px`;
+    }
+    acctOutsideFn = (e) => {
+      if (!acctPop) { closeAcctPop(); return; }
+      if (!acctPop.contains(e.target) && !acctBtn?.contains(e.target)) closeAcctPop();
+    };
+    acctOutsideTimer = setTimeout(() => {
+      acctOutsideTimer = 0;
+      if (acctPop === pop && acctOutsideFn) addEventListener('mousedown', acctOutsideFn);
+    }, 0);
+  };
+
   const closeSearchPop = () => {
     if (searchOutsideTimer) { clearTimeout(searchOutsideTimer); searchOutsideTimer = 0; }
     if (searchOutsideFn) { removeEventListener('mousedown', searchOutsideFn); searchOutsideFn = null; }
@@ -1050,6 +1214,7 @@
 
   const openSearchPop = () => {
     if (searchPop) { closeSearchPop(); return; }
+    closeAcctPop();
     ensureShell();
     let tab = 'all';
     const pop = el('div', dark ? 'gv-vars gv-search-pop' : 'gv-vars gv-light gv-search-pop');
@@ -1667,6 +1832,7 @@
     shell?.classList.toggle('gv-light', isLight);
     gridLayer?.classList.toggle('gv-light', isLight);
     searchPop?.classList.toggle('gv-light', isLight);
+    acctPop?.classList.toggle('gv-light', isLight);
     viewer?.classList.toggle('gv-light', isLight);
     if (shellMode === 'page' && RE_POST_DETAIL.test(location.pathname)) {
       document.body.classList.toggle('gv-dark-bg', !isLight);
@@ -1824,6 +1990,13 @@
       navItem('saved', 'saved', 'Đã lưu', () => goMine('saved/')),
       navItem('places', 'places', 'Địa điểm', () => go('/explore/locations/')),
       navItem('profile', 'profile', 'Trang cá nhân', () => goMine('')),
+      (acctBtn = (() => {
+        const b = button({ iconName: 'chevronDown', cls: 'gv-icon-btn gv-acct-btn', title: 'Chuyển tài khoản', onclick: openAcctPop });
+        b.setAttribute('aria-haspopup', 'menu');
+        b.setAttribute('aria-expanded', 'false');
+        b.dataset.nav = 'accounts';
+        return b;
+      })()),
       navItem('create', 'create', 'Đăng bài', createPost, 'gv-btn-create'),
     );
 
@@ -1857,7 +2030,7 @@
       clearTimeout(collectTimer); clearTimeout(saveTimer);
       if (collectRaf) cancelAnimationFrame(collectRaf);
       collectTimer = saveTimer = collectRaf = 0;
-      hideViewer(); closeSearchPop(); clearIgChromeHide();
+      hideViewer(); closeSearchPop(); closeAcctPop(); clearIgChromeHide();
       gridLayer?.remove(); shell?.remove();
       gridLayer = grid = tray = contextBar = moreBtn = shell = barEl = navEl = countEl = toggleBtn = pauseBtn = null;
       gridPath = ''; savedScrollTop = 0;
@@ -1979,6 +2152,7 @@
 
   // --- Event listeners (keyboard + SPA navigation + MutationObserver) ---
   addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && acctPop) { e.preventDefault(); closeAcctPop(); return; }
     if (e.key === 'Escape' && searchPop) { e.preventDefault(); closeSearchPop(); return; }
     if (e.key === 'Escape' && !viewer) {
       const diag = document.querySelector('.gv-modal');
@@ -2034,6 +2208,7 @@
   const boot = () => {
     syncShell();
     startObserver();
+    if (RE_IG_HOST.test(location.hostname)) sendScheme('gridview-acct://list');
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, { once: true });
   else boot();
@@ -2045,7 +2220,9 @@
     toast,
     save,
     resize,
-    goHome: () => { closeSearchPop(); rememberGrid(true); go('/'); },
+    setAccounts,
+    openAccounts: openAcctPop,
+    goHome: () => { closeSearchPop(); closeAcctPop(); rememberGrid(true); go('/'); },
     reload: () => {
       if (paused) return toast('Đang tạm dừng làm mới, bấm Tiếp tục trước khi tải lại');
       try { sessionStorage.removeItem(cacheKey()); } catch {}

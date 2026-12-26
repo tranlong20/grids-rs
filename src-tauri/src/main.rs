@@ -86,6 +86,78 @@ pub fn account_title(app: &AppHandle, n: u8) -> String {
     format!("GridView - {}", account_label(app, n))
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum AccountAction {
+    List,
+    Add,
+    Switch(u8),
+}
+
+fn parse_account_action(request: &Url) -> Option<AccountAction> {
+    match request.host_str()? {
+        "list" => Some(AccountAction::List),
+        "add" => Some(AccountAction::Add),
+        "switch" => {
+            let (_, val) = request.query_pairs().find(|(k, _)| k == "id")?;
+            let id: u8 = val.parse().ok()?;
+            if (1..=MAX_ACCOUNTS).contains(&id) {
+                Some(AccountAction::Switch(id))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn accounts_payload(app: &AppHandle, current: u8) -> String {
+    let count = account_count(app);
+    let items: Vec<serde_json::Value> = (1..=count)
+        .map(|id| {
+            serde_json::json!({
+                "id": id,
+                "username": account_username(app, id),
+                "label": account_label(app, id),
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "current": current,
+        "max": MAX_ACCOUNTS,
+        "items": items,
+    })
+    .to_string()
+}
+
+fn push_accounts_to_window(app: &AppHandle, n: u8) {
+    if let Some(window) = app.get_webview_window(&format!("account-{n}")) {
+        let payload = accounts_payload(app, n);
+        let script = format!("window.__gridview?.setAccounts?.({payload})");
+        let _ = window.eval(&script);
+    }
+}
+
+fn push_accounts_state(app: &AppHandle) {
+    for n in 1..=account_count(app) {
+        push_accounts_to_window(app, n);
+    }
+}
+
+fn handle_account_action(app: &AppHandle, source: u8, request: &Url) {
+    match parse_account_action(request) {
+        Some(AccountAction::List) => push_accounts_to_window(app, source),
+        Some(AccountAction::Add) => {
+            let _ = add_account(app);
+        }
+        Some(AccountAction::Switch(id)) => {
+            if id <= account_count(app) {
+                let _ = open_account(app, id);
+            }
+        }
+        None => {}
+    }
+}
+
 fn set_account_username(app: &AppHandle, n: u8, request: &Url) {
     let Some(name) = parse_username_url(request) else {
         return;
@@ -116,6 +188,7 @@ fn set_account_username(app: &AppHandle, n: u8, request: &Url) {
     if let Ok(menu) = build_menu(app) {
         let _ = app.set_menu(menu);
     }
+    push_accounts_state(app);
 }
 
 fn account_count(app: &AppHandle) -> u8 {
@@ -206,6 +279,10 @@ fn open_account(app: &AppHandle, n: u8) -> tauri::Result<()> {
                 let _ = open_dm_drawer(&handle, n);
                 false
             }
+            "gridview-acct" => {
+                handle_account_action(&handle, n, url);
+                false
+            }
             _ => true,
         })
         .build()?;
@@ -289,7 +366,9 @@ fn add_account(app: &AppHandle) -> tauri::Result<()> {
     }
     save_count(app, n + 1)?;
     app.set_menu(build_menu(app)?)?;
-    open_account(app, n + 1)
+    open_account(app, n + 1)?;
+    push_accounts_state(app);
+    Ok(())
 }
 
 fn on_menu(app: &AppHandle, id: &str) -> tauri::Result<()> {
@@ -376,5 +455,33 @@ mod tests {
         let mut bad = Url::parse("gridview-user://set").unwrap();
         bad.query_pairs_mut().append_pair("u", "bad<script>");
         assert_eq!(parse_username_url(&bad), None);
+    }
+
+    #[test]
+    fn parses_account_actions() {
+        assert_eq!(
+            parse_account_action(&Url::parse("gridview-acct://list").unwrap()),
+            Some(AccountAction::List)
+        );
+        assert_eq!(
+            parse_account_action(&Url::parse("gridview-acct://add").unwrap()),
+            Some(AccountAction::Add)
+        );
+        assert_eq!(
+            parse_account_action(&Url::parse("gridview-acct://switch?id=2").unwrap()),
+            Some(AccountAction::Switch(2))
+        );
+        assert_eq!(
+            parse_account_action(&Url::parse("gridview-acct://switch?id=0").unwrap()),
+            None
+        );
+        assert_eq!(
+            parse_account_action(&Url::parse("gridview-acct://switch?id=99").unwrap()),
+            None
+        );
+        assert_eq!(
+            parse_account_action(&Url::parse("gridview-acct://unknown").unwrap()),
+            None
+        );
     }
 }

@@ -1,4 +1,5 @@
-//! macOS notification and Dock badge count when the unread number in the page title, e.g. "(2) Instagram", changes.
+//! Cross-platform notification and badge count (macOS Dock / Windows taskbar overlay)
+//! when the unread number in the page title, e.g. "(2) Instagram", changes.
 
 use std::{collections::BTreeMap, sync::Mutex};
 use tauri::{Manager, WebviewWindow, Wry};
@@ -22,6 +23,14 @@ fn transition(prev: u32, count: u32) -> (bool, bool) {
     (count != prev, count > prev)
 }
 
+fn notification_body(lang: &str, count: u32) -> String {
+    if lang.eq_ignore_ascii_case("en") {
+        format!("{count} unread item(s)")
+    } else {
+        format!("Bạn có {count} mục chưa đọc")
+    }
+}
+
 pub fn watcher(account: u8) -> impl Fn(WebviewWindow<Wry>, String) + Send + 'static {
     move |window, title| {
         // Instagram alternates the title with other text, so only a leading number updates count.
@@ -40,13 +49,17 @@ pub fn watcher(account: u8) -> impl Fn(WebviewWindow<Wry>, String) + Send + 'sta
         let badge_target = app
             .get_webview_window(&format!("account-{account}"))
             .unwrap_or_else(|| window.clone());
-        let _ = badge_target.set_badge_count(if count > 0 { Some(count as i64) } else { None });
+        crate::platform::apply_window_badge(&badge_target, count);
         if should_notify {
+            let lang = app
+                .try_state::<crate::store::AppStore>()
+                .and_then(|s| s.settings.lock().ok().map(|st| st.language.clone()))
+                .unwrap_or_else(|| "vi".to_string());
             let result = app
                 .notification()
                 .builder()
                 .title(crate::account_title(app, account))
-                .body(format!("Bạn có {count} mục chưa đọc"))
+                .body(notification_body(&lang, count))
                 .show();
             if let Err(e) = result {
                 eprintln!("notification failed: {e}");
@@ -57,7 +70,7 @@ pub fn watcher(account: u8) -> impl Fn(WebviewWindow<Wry>, String) + Send + 'sta
 
 #[cfg(test)]
 mod tests {
-    use super::{transition, unread};
+    use super::{notification_body, transition, unread};
 
     #[test]
     fn reads_unread_count() {
@@ -75,5 +88,11 @@ mod tests {
         assert_eq!(transition(2, 2), (false, false));
         assert_eq!(transition(2, 1), (true, false));
         assert_eq!(transition(1, 0), (true, false));
+    }
+
+    #[test]
+    fn localizes_notification_body() {
+        assert_eq!(notification_body("en", 3), "3 unread item(s)");
+        assert_eq!(notification_body("vi", 3), "Bạn có 3 mục chưa đọc");
     }
 }

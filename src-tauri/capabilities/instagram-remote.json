@@ -1,0 +1,31 @@
+{
+  "identifier": "instagram-remote",
+  "description": "Restricted capabilities for remote Instagram account and DM windows",
+  "windows": [
+    "account-*",
+    "dm-*"
+  ],
+  "remote": {
+    "urls": [
+      "https://www.instagram.com/*",
+      "https://*.instagram.com/*"
+    ]
+  },
+  "permissions": [
+    "allow-get-settings",
+    "allow-set-account-quick-state",
+    "allow-update-profile-quick",
+    "allow-enqueue-downloads",
+    "allow-retain-dm-message",
+    "allow-open-utility-window",
+    "allow-open-dm-drawer",
+    "allow-account-action",
+    "allow-set-account-username",
+    "allow-get-platform-info",
+    "allow-check-ffmpeg",
+    "allow-watch-report-items",
+    "allow-start-call-recording",
+    "allow-append-call-recording-chunk",
+    "allow-finish-call-recording"
+  ]
+}

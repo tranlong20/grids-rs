@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en" data-theme="oled">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Rocket Settings</title>
+  <link rel="stylesheet" href="css/tokens.css" />
+  <link rel="stylesheet" href="css/app.css" />
+</head>
+<body>
+  <div id="app" class="rk-shell">
+    <aside class="rk-sidebar">
+      <div class="rk-brand">
+        <div class="rk-brand-left">
+          <div class="rk-brand-badge" aria-hidden="true">R</div>
+          <div class="rk-brand-text">
+            <span id="brand-title" class="rk-brand-title">Rocket Settings</span>
+            <span id="brand-sub" class="rk-brand-sub">Account 1</span>
+          </div>
+        </div>
+        <span id="save-status-inline" class="rk-save-status rk-brand-status-inline" aria-live="polite">
+          <span class="rk-save-dot"></span>
+          <span id="save-status-inline-text">All changes saved</span>
+        </span>
+      </div>
+      <nav id="settings-nav" class="rk-nav" aria-label="Settings sections"></nav>
+      <div class="rk-sidebar-footer">
+        <span id="save-status" class="rk-save-status" aria-live="polite">
+          <span class="rk-save-dot"></span>
+          <span id="save-status-text">All changes saved</span>
+        </span>
+      </div>
+    </aside>
+
+    <main id="settings-main" class="rk-main" tabindex="-1"></main>
+  </div>
+
+  <div id="modal-backdrop" class="rk-modal-backdrop" hidden>
+    <div id="modal-dialog" class="rk-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <h2 id="modal-title" class="rk-modal-title"></h2>
+      <p id="modal-body" class="rk-modal-body"></p>
+      <div id="modal-extra" class="rk-modal-extra"></div>
+      <div id="modal-actions" class="rk-modal-actions"></div>
+    </div>
+  </div>
+
+  <div id="toast-host" class="rk-toast-host" aria-live="polite"></div>
+
+  <script src="js/i18n.js"></script>
+  <script src="js/tabbar-logic.js"></script>
+  <script src="js/settings.js"></script>
+</body>
+</html>

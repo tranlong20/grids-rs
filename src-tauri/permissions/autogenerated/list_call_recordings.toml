@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-list-call-recordings"
+description = "Enables the list_call_recordings command without any pre-configured scope."
+commands.allow = ["list_call_recordings"]
+
+[[permission]]
+identifier = "deny-list-call-recordings"
+description = "Denies the list_call_recordings command without any pre-configured scope."
+commands.deny = ["list_call_recordings"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-watch-report-items"
+description = "Enables the watch_report_items command without any pre-configured scope."
+commands.allow = ["watch_report_items"]
+
+[[permission]]
+identifier = "deny-watch-report-items"
+description = "Denies the watch_report_items command without any pre-configured scope."
+commands.deny = ["watch_report_items"]

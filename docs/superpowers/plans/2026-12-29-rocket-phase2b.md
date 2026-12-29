@@ -1,0 +1,9 @@
+# Rocket for Desktop — Phase 2b Implementation Plan (Call Recording + Polish)
+
+**Approach**: Cross-platform WebRTC `MediaRecorder` capture inside `instagram.com` (`17-call-recorder.js`) streaming validated chunks to Rust (`src-tauri/src/recording.rs`, stored under `$APPDATA/call_recordings/` with optional `ffmpeg` MP4 remux), paired with a prominent participant-consent confirmation modal and a dedicated **Call Recordings** tab inside `ui/downloads.html`. Zero unsafe Obj-C/COM FFI, zero extra Rust crates, works on both macOS WKWebView and Windows WebView2.
+
+## Tasks
+1. **Task P2B-1**: `src-tauri/src/recording.rs` + `store.rs` (`call_recordings.json`, 1 GB cap, active session tracking, base64 chunk validation `<= 2 MiB`/chunk, optional `ffmpeg` remux to `.mp4`) + `tauri.conf.json` (`$APPDATA/call_recordings/**` in `assetProtocol.scope`) + commands (`start_call_recording`, `append_call_recording_chunk`, `finish_call_recording`, `list_call_recordings`, `delete_call_recording`, `remux_call_recording_mp4`) + unit tests.
+2. **Task P2B-2**: `src-tauri/overlay/17-call-recorder.js` (block-scoped `RTCPeerConnection` track capture, consent modal, live recording pill, Stop/Save, chunked upload) + `tests/recording.test.mjs` + polish 4 logged review nits (`downloads.js:1700`, `app.css` `.rk-badge-ok`, `05-stealth-net.js` double-parse, `08-menus.js` post-typed `audioUrl`, `commands.rs` `watch_report_items` caller label check).
+3. **Task P2B-3**: `ui/downloads.html` 4th tab **Call Recordings** (inline audio/video `asset://` playback, Reveal, Remux to MP4, Delete confirm, live events) + `ui/js/i18n.js` EN/VI parity + `ui/js/settings.js` shortcut + `Open Call Recordings` in Rocket quick menu.
+4. **Task P2B-4**: Whole-app verification (`node --test`, `cargo test -D warnings`, `cargo build -D warnings`, command parity, hygiene scan, clean git tree) + final independent whole-app review.

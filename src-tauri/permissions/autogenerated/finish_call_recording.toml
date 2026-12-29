@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-finish-call-recording"
+description = "Enables the finish_call_recording command without any pre-configured scope."
+commands.allow = ["finish_call_recording"]
+
+[[permission]]
+identifier = "deny-finish-call-recording"
+description = "Denies the finish_call_recording command without any pre-configured scope."
+commands.deny = ["finish_call_recording"]

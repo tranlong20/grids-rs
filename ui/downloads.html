@@ -1,0 +1,570 @@
+<!doctype html>
+<html lang="en" data-theme="oled">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Downloads &amp; Retained DMs</title>
+  <link rel="stylesheet" href="css/tokens.css" />
+  <link rel="stylesheet" href="css/app.css" />
+  <style>
+    .rk-util-shell {
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+    }
+
+    .rk-util-header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: var(--rk-glass-strong);
+      backdrop-filter: var(--rk-blur);
+      -webkit-backdrop-filter: var(--rk-blur);
+      border-bottom: 1px solid var(--rk-line);
+      padding: 12px 18px;
+    }
+
+    .rk-util-header-inner {
+      max-width: 960px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .rk-util-main {
+      flex: 1;
+      width: 100%;
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 18px 18px 48px;
+    }
+
+    .rk-util-search {
+      flex: 1 1 200px;
+      min-width: 160px;
+    }
+
+    .rk-util-filter-select {
+      min-width: 112px;
+    }
+
+    .rk-util-bulkbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+      padding: 8px 12px;
+      border-radius: 12px;
+      background: var(--rk-surface);
+      border: 1px solid var(--rk-line);
+    }
+
+    .rk-util-bulk-left,
+    .rk-util-bulk-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .rk-dl-list,
+    .rk-dm-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .rk-dl-card,
+    .rk-dm-card {
+      background: var(--rk-surface);
+      border: 1px solid var(--rk-line);
+      border-radius: var(--rk-radius-card);
+      padding: 12px 14px;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+      transition: border-color 0.14s var(--rk-ease);
+    }
+
+    .rk-dl-card.is-selected {
+      border-color: var(--rk-accent);
+    }
+
+    .rk-dl-card-main {
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+    }
+
+    .rk-dl-check {
+      padding-top: 18px;
+      flex-shrink: 0;
+    }
+
+    .rk-dl-check input[type="checkbox"] {
+      width: 16px;
+      height: 16px;
+      accent-color: var(--rk-accent);
+      cursor: pointer;
+    }
+
+    .rk-dl-thumb {
+      width: 58px;
+      height: 58px;
+      border-radius: 10px;
+      border: 1px solid var(--rk-line);
+      background: var(--rk-surface-raised);
+      overflow: hidden;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--rk-muted);
+    }
+
+    .rk-dl-thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .rk-dl-body {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .rk-dl-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .rk-dl-identity {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+
+    .rk-dl-author {
+      font-weight: 650;
+      font-size: calc(13.5px * var(--rk-scale, 1));
+      color: var(--rk-ink);
+      overflow-wrap: anywhere;
+    }
+
+    .rk-dl-time {
+      font-size: calc(11.5px * var(--rk-scale, 1));
+      color: var(--rk-muted);
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .rk-dl-sub {
+      font-size: calc(12px * var(--rk-scale, 1));
+      color: var(--rk-muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .rk-dl-progress-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .rk-dl-progress-wrap .rk-progress {
+      flex: 1;
+    }
+
+    .rk-dl-bytes {
+      font-size: calc(11.5px * var(--rk-scale, 1));
+      color: var(--rk-muted);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      min-width: 96px;
+      text-align: right;
+    }
+
+    .rk-dl-error {
+      font-size: calc(12px * var(--rk-scale, 1));
+      color: var(--rk-danger);
+      word-break: break-word;
+    }
+
+    .rk-dl-actions,
+    .rk-dm-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-top: 2px;
+    }
+
+    .rk-status-done {
+      background: rgba(52, 199, 89, 0.14);
+      color: #28a745;
+      border-color: rgba(52, 199, 89, 0.35);
+    }
+
+    [data-theme="dark"] .rk-status-done,
+    [data-theme="oled"] .rk-status-done {
+      color: #4cd964;
+    }
+
+    .rk-status-active {
+      background: var(--rk-accent-soft);
+      color: var(--rk-accent);
+      border-color: var(--rk-accent);
+    }
+
+    .rk-status-queued {
+      background: rgba(47, 105, 183, 0.14);
+      color: var(--rk-info);
+      border-color: rgba(47, 105, 183, 0.35);
+    }
+
+    .rk-status-failed {
+      background: rgba(234, 79, 94, 0.14);
+      color: var(--rk-danger);
+      border-color: rgba(234, 79, 94, 0.35);
+    }
+
+    /* ── Retained DM Cards ── */
+
+    .rk-dm-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 8px;
+    }
+
+    .rk-dm-meta {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+
+    .rk-dm-thread {
+      font-family: var(--rk-font-mono);
+      font-size: calc(11.5px * var(--rk-scale, 1));
+      color: var(--rk-muted);
+      word-break: break-all;
+    }
+
+    .rk-dm-text {
+      margin: 0 0 10px;
+      font-size: calc(13.5px * var(--rk-scale, 1));
+      color: var(--rk-ink);
+      white-space: pre-wrap;
+      word-break: break-word;
+      line-height: 1.48;
+    }
+
+    .rk-dm-media-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(140px, 220px));
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    .rk-dm-media-tile {
+      border-radius: 10px;
+      border: 1px solid var(--rk-line);
+      background: var(--rk-surface-raised);
+      overflow: hidden;
+      min-height: 92px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .rk-dm-media-tile img,
+    .rk-dm-media-tile video {
+      width: 100%;
+      max-height: 220px;
+      object-fit: cover;
+      display: block;
+      background: #000;
+    }
+
+    .rk-dm-media-fallback {
+      padding: 16px 10px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      color: var(--rk-muted);
+      text-align: center;
+      font-size: calc(11.5px * var(--rk-scale, 1));
+      word-break: break-word;
+    }
+
+    /* ── Watch Profiles ── */
+
+    .rk-watch-form {
+      background: var(--rk-surface);
+      border: 1px solid var(--rk-line);
+      border-radius: var(--rk-radius-card);
+      padding: 14px 16px;
+      margin-bottom: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+    }
+
+    .rk-watch-form-title {
+      font-size: calc(13px * var(--rk-scale, 1));
+      font-weight: 650;
+      color: var(--rk-ink);
+    }
+
+    .rk-watch-grid {
+      display: grid;
+      grid-template-columns: minmax(180px, 1.4fr) minmax(120px, 0.9fr) minmax(110px, 0.8fr);
+      gap: 10px;
+      align-items: end;
+    }
+
+    .rk-watch-field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .rk-watch-field label {
+      font-size: calc(11.5px * var(--rk-scale, 1));
+      font-weight: 600;
+      color: var(--rk-muted);
+    }
+
+    .rk-watch-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .rk-watch-checks {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    .rk-watch-form-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .rk-watch-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .rk-watch-card {
+      background: var(--rk-surface);
+      border: 1px solid var(--rk-line);
+      border-radius: var(--rk-radius-card);
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+    }
+
+    .rk-watch-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .rk-watch-meta {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+
+    .rk-watch-error {
+      padding: 7px 10px;
+      border-radius: 8px;
+      background: rgba(234, 79, 94, 0.12);
+      border: 1px solid rgba(234, 79, 94, 0.32);
+      color: var(--rk-danger);
+      font-size: calc(12px * var(--rk-scale, 1));
+      word-break: break-word;
+    }
+
+    .rk-watch-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    /* ── Call Recordings ── */
+
+    .rk-rec-consent-note {
+      margin-bottom: 12px;
+      padding: 10px 14px;
+      border-radius: 12px;
+      border: 1px solid var(--rk-line);
+      background: var(--rk-surface);
+      font-size: calc(12px * var(--rk-scale, 1));
+      line-height: 1.45;
+      color: var(--rk-muted);
+    }
+
+    .rk-rec-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .rk-rec-card {
+      background: var(--rk-surface);
+      border: 1px solid var(--rk-line);
+      border-radius: var(--rk-radius-card);
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+    }
+
+    .rk-rec-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .rk-rec-meta {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+
+    .rk-rec-player {
+      border-radius: 10px;
+      border: 1px solid var(--rk-line);
+      background: var(--rk-surface-raised);
+      overflow: hidden;
+      padding: 8px;
+    }
+
+    .rk-rec-player audio {
+      width: 100%;
+      display: block;
+    }
+
+    .rk-rec-player video {
+      width: 100%;
+      max-height: 320px;
+      display: block;
+      border-radius: 6px;
+      background: #000;
+    }
+
+    .rk-rec-fallback {
+      font-size: calc(12px * var(--rk-scale, 1));
+      color: var(--rk-muted);
+      padding: 6px 4px;
+      word-break: break-word;
+    }
+
+    .rk-rec-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    @media (max-width: 600px) {
+      .rk-watch-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .rk-dl-progress-wrap {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 4px;
+      }
+
+      .rk-dl-bytes {
+        text-align: left;
+      }
+
+      .rk-dl-thumb {
+        width: 48px;
+        height: 48px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="app" class="rk-util-shell">
+    <header class="rk-util-header">
+      <div class="rk-util-header-inner">
+        <div class="rk-brand-left">
+          <div class="rk-brand-badge" aria-hidden="true">R</div>
+          <div class="rk-brand-text">
+            <span id="brand-title" class="rk-brand-title">Downloads &amp; Retained DMs</span>
+            <span id="brand-sub" class="rk-brand-sub">Account 1</span>
+          </div>
+        </div>
+
+        <nav id="utility-tabs" class="rk-seg" role="tablist" aria-label="Downloads sections">
+          <button id="tab-downloads" type="button" class="rk-seg-btn is-active" role="tab" aria-selected="true" data-tab="downloads">Downloads</button>
+          <button id="tab-retained" type="button" class="rk-seg-btn" role="tab" aria-selected="false" data-tab="retained-dms">Retained DMs</button>
+          <button id="tab-watch" type="button" class="rk-seg-btn" role="tab" aria-selected="false" data-tab="watch-profiles">Watch Profiles</button>
+          <button id="tab-recordings" type="button" class="rk-seg-btn" role="tab" aria-selected="false" data-tab="call-recordings">Call Recordings</button>
+        </nav>
+      </div>
+    </header>
+
+    <main id="utility-main" class="rk-util-main" tabindex="-1"></main>
+  </div>
+
+  <div id="modal-backdrop" class="rk-modal-backdrop" hidden>
+    <div id="modal-dialog" class="rk-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <h2 id="modal-title" class="rk-modal-title"></h2>
+      <p id="modal-body" class="rk-modal-body"></p>
+      <div id="modal-extra" class="rk-modal-extra"></div>
+      <div id="modal-actions" class="rk-modal-actions"></div>
+    </div>
+  </div>
+
+  <div id="toast-host" class="rk-toast-host" aria-live="polite"></div>
+
+  <script src="js/i18n.js"></script>
+  <script src="js/downloads.js"></script>
+</body>
+</html>

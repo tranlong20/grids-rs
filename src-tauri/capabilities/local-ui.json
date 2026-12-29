@@ -1,0 +1,40 @@
+{
+  "identifier": "local-ui",
+  "description": "Capabilities for trusted local Rocket Settings and Downloads windows",
+  "windows": [
+    "settings",
+    "downloads"
+  ],
+  "permissions": [
+    "core:default",
+    "dialog:default",
+    "allow-get-settings",
+    "allow-get-settings-store",
+    "allow-save-settings-state",
+    "allow-open-utility-window",
+    "allow-list-downloads",
+    "allow-retry-download",
+    "allow-delete-download",
+    "allow-clear-downloads",
+    "allow-reveal-in-folder",
+    "allow-pick-download-dir",
+    "allow-get-cache-stats",
+    "allow-clean-cache",
+    "allow-wipe-webview-data",
+    "allow-list-retained-dms",
+    "allow-delete-retained-dm",
+    "allow-clear-retained-dms",
+    "allow-export-settings",
+    "allow-import-settings",
+    "allow-export-diagnostics",
+    "allow-get-platform-info",
+    "allow-check-ffmpeg",
+    "allow-list-watch-profiles",
+    "allow-upsert-watch-profile",
+    "allow-delete-watch-profile",
+    "allow-trigger-watch-check",
+    "allow-list-call-recordings",
+    "allow-delete-call-recording",
+    "allow-remux-call-recording-mp4"
+  ]
+}

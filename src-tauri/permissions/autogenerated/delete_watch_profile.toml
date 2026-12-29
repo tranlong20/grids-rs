@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-delete-watch-profile"
+description = "Enables the delete_watch_profile command without any pre-configured scope."
+commands.allow = ["delete_watch_profile"]
+
+[[permission]]
+identifier = "deny-delete-watch-profile"
+description = "Denies the delete_watch_profile command without any pre-configured scope."
+commands.deny = ["delete_watch_profile"]

@@ -1,19 +1,19 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod commands;
 mod download;
+mod ffmpeg;
 mod notify;
+mod platform;
+mod recording;
+mod store;
+mod watch;
 
 use std::{collections::BTreeMap, fs, path::PathBuf, sync::Mutex};
-use tauri::{
-    menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
-    AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder, Wry,
-};
+use tauri::{AppHandle, Emitter, Manager, Url, WebviewUrl, WebviewWindowBuilder, Wry};
 
 const HOME: &str = "https://www.instagram.com/";
 const DM_URL: &str = "https://www.instagram.com/direct/inbox/";
-const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
-const MOBILE_USER_AGENT: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
-const MAX_ACCOUNTS: u8 = 9;
 
 #[derive(Default)]
 pub struct AccountNames(Mutex<BTreeMap<u8, String>>);
@@ -29,33 +29,20 @@ fn username_file(app: &AppHandle, n: u8) -> Option<PathBuf> {
         .map(|d| d.join(format!("account-{n}.txt")))
 }
 
-fn valid_username(raw: &str) -> Option<String> {
-    let name = raw.trim().trim_start_matches('@');
-    if name.is_empty() || name.len() > 30 {
-        return None;
-    }
-    if name
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.')
-    {
-        Some(name.to_string())
-    } else {
-        None
-    }
+fn detect_os_lang() -> String {
+    std::env::var("LC_ALL")
+        .or_else(|_| std::env::var("LANG"))
+        .unwrap_or_else(|_| "en".to_string())
 }
 
-fn parse_username_url(request: &Url) -> Option<String> {
-    let (_, value) = request.query_pairs().find(|(k, _)| k == "u")?;
-    valid_username(&value)
+fn account_init_script(n: u8, kind: &str) -> String {
+    format!(
+        "window.__ROCKET_ACCOUNT_ID = {n}; window.__ROCKET_WINDOW_KIND = \"{kind}\";\n{}",
+        include_str!(concat!(env!("OUT_DIR"), "/inject.js"))
+    )
 }
 
-fn load_saved_username(app: &AppHandle, n: u8) -> Option<String> {
-    username_file(app, n)
-        .and_then(|p| fs::read_to_string(p).ok())
-        .and_then(|s| valid_username(&s))
-}
-
-fn save_username(app: &AppHandle, n: u8, name: &str) -> std::io::Result<()> {
+pub fn save_username(app: &AppHandle, n: u8, name: &str) -> std::io::Result<()> {
     if let Some(path) = username_file(app, n) {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
@@ -65,6 +52,41 @@ fn save_username(app: &AppHandle, n: u8, name: &str) -> std::io::Result<()> {
     Ok(())
 }
 
+pub fn update_account_name_state(
+    app: &AppHandle,
+    n: u8,
+    name: &str,
+) -> Result<(bool, Option<String>), String> {
+    let Some(state) = app.try_state::<AccountNames>() else {
+        return Ok((true, None));
+    };
+    let mut map = state
+        .0
+        .lock()
+        .map_err(|_| "account names mutex poisoned".to_string())?;
+    if map.get(&n).map(String::as_str) == Some(name) {
+        Ok((false, None))
+    } else {
+        let prev = map.insert(n, name.to_string());
+        Ok((true, prev))
+    }
+}
+
+pub fn restore_account_name_state(app: &AppHandle, n: u8, prev: Option<String>) {
+    if let Some(state) = app.try_state::<AccountNames>() {
+        if let Ok(mut map) = state.0.lock() {
+            match prev {
+                Some(old) => {
+                    map.insert(n, old);
+                }
+                None => {
+                    map.remove(&n);
+                }
+            }
+        }
+    }
+}
+
 pub fn account_username(app: &AppHandle, n: u8) -> Option<String> {
     if let Some(name) = app
         .try_state::<AccountNames>()
@@ -72,45 +94,38 @@ pub fn account_username(app: &AppHandle, n: u8) -> Option<String> {
     {
         return Some(name);
     }
-    load_saved_username(app, n)
+    username_file(app, n)
+        .and_then(|p| fs::read_to_string(p).ok())
+        .and_then(|s| store::valid_username(&s))
+}
+
+fn current_language(app: &AppHandle) -> String {
+    app.try_state::<store::AppStore>()
+        .and_then(|s| s.settings.lock().ok().map(|st| st.language.clone()))
+        .unwrap_or_else(|| "en".to_string())
 }
 
 pub fn account_label(app: &AppHandle, n: u8) -> String {
-    match account_username(app, n) {
-        Some(name) => format!("Tài khoản {n} (@{name})"),
-        None => format!("Tài khoản {n}"),
+    let en = current_language(app) == "en";
+    match (account_username(app, n), en) {
+        (Some(name), true) => format!("Account {n} (@{name})"),
+        (None, true) => format!("Account {n}"),
+        (Some(name), false) => format!("Tài khoản {n} (@{name})"),
+        (None, false) => format!("Tài khoản {n}"),
     }
 }
 
 pub fn account_title(app: &AppHandle, n: u8) -> String {
-    format!("GridView - {}", account_label(app, n))
+    format!("Rocket - {}", account_label(app, n))
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum AccountAction {
-    List,
-    Add,
-    Switch(u8),
+pub fn dm_title(app: &AppHandle, n: u8) -> String {
+    let en = current_language(app) == "en";
+    let prefix = if en { "Messages" } else { "Tin nhắn" };
+    format!("{prefix} - {}", account_label(app, n))
 }
 
-fn parse_account_action(request: &Url) -> Option<AccountAction> {
-    match request.host_str()? {
-        "list" => Some(AccountAction::List),
-        "add" => Some(AccountAction::Add),
-        "switch" => {
-            let (_, val) = request.query_pairs().find(|(k, _)| k == "id")?;
-            let id: u8 = val.parse().ok()?;
-            if (1..=MAX_ACCOUNTS).contains(&id) {
-                Some(AccountAction::Switch(id))
-            } else {
-                None
-            }
-        }
-        _ => None,
-    }
-}
-
-fn accounts_payload(app: &AppHandle, current: u8) -> String {
+pub fn accounts_json(app: &AppHandle, current: u8) -> serde_json::Value {
     let count = account_count(app);
     let items: Vec<serde_json::Value> = (1..=count)
         .map(|id| {
@@ -123,80 +138,17 @@ fn accounts_payload(app: &AppHandle, current: u8) -> String {
         .collect();
     serde_json::json!({
         "current": current,
-        "max": MAX_ACCOUNTS,
+        "max": store::MAX_ACCOUNTS,
         "items": items,
     })
-    .to_string()
 }
 
-fn push_accounts_to_window(app: &AppHandle, n: u8) {
-    if let Some(window) = app.get_webview_window(&format!("account-{n}")) {
-        let payload = accounts_payload(app, n);
-        let script = format!("window.__gridview?.setAccounts?.({payload})");
-        let _ = window.eval(&script);
-    }
-}
-
-fn push_accounts_state(app: &AppHandle) {
-    for n in 1..=account_count(app) {
-        push_accounts_to_window(app, n);
-    }
-}
-
-fn handle_account_action(app: &AppHandle, source: u8, request: &Url) {
-    match parse_account_action(request) {
-        Some(AccountAction::List) => push_accounts_to_window(app, source),
-        Some(AccountAction::Add) => {
-            let _ = add_account(app);
-        }
-        Some(AccountAction::Switch(id)) => {
-            if id <= account_count(app) {
-                let _ = open_account(app, id);
-            }
-        }
-        None => {}
-    }
-}
-
-fn set_account_username(app: &AppHandle, n: u8, request: &Url) {
-    let Some(name) = parse_username_url(request) else {
-        return;
-    };
-    let changed = if let Some(state) = app.try_state::<AccountNames>() {
-        if let Ok(mut map) = state.0.lock() {
-            if map.get(&n).map(String::as_str) == Some(name.as_str()) {
-                false
-            } else {
-                map.insert(n, name.clone());
-                true
-            }
-        } else {
-            return;
-        }
-    } else {
-        true
-    };
-    if !changed {
-        return;
-    }
-    if let Err(e) = save_username(app, n, &name) {
-        eprintln!("failed to save username for account {n}: {e}");
-    }
-    if let Some(window) = app.get_webview_window(&format!("account-{n}")) {
-        let _ = window.set_title(&account_title(app, n));
-    }
-    if let Ok(menu) = build_menu(app) {
-        let _ = app.set_menu(menu);
-    }
-    push_accounts_state(app);
-}
-
-fn account_count(app: &AppHandle) -> u8 {
+pub fn account_count(app: &AppHandle) -> u8 {
     accounts_file(app)
         .and_then(|p| fs::read_to_string(p).ok())
         .and_then(|s| s.trim().parse().ok())
         .unwrap_or(1)
-        .clamp(1, MAX_ACCOUNTS)
+        .clamp(1, store::MAX_ACCOUNTS)
 }
 
 fn save_count(app: &AppHandle, n: u8) -> std::io::Result<()> {
@@ -209,15 +161,25 @@ fn save_count(app: &AppHandle, n: u8) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Each account gets its own cookie store so logins do not mix.
-fn store_id(n: u8) -> [u8; 16] {
-    let mut id = *b"gridview-acct-00";
-    id[15] = n;
-    id
+fn build_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<Wry>> {
+    let lang = current_language(app);
+    let accounts: Vec<(u8, String)> = (1..=account_count(app))
+        .map(|id| (id, account_label(app, id)))
+        .collect();
+    platform::build_macos_menu(app, &lang, &accounts)
+}
+
+pub fn refresh_menu(app: &AppHandle) {
+    if !platform::should_set_global_menu() {
+        return;
+    }
+    if let Ok(menu) = build_menu(app) {
+        let _ = app.set_menu(menu);
+    }
 }
 
 /// Opens or toggles a compact right-side Direct Messages drawer window sharing the same login store.
-fn open_dm_drawer(app: &AppHandle, n: u8) -> tauri::Result<()> {
+fn open_dm_drawer_now(app: &AppHandle, n: u8) -> tauri::Result<()> {
     let label = format!("dm-{n}");
     if let Some(window) = app.get_webview_window(&label) {
         if window.is_visible().unwrap_or(false) && window.is_focused().unwrap_or(false) {
@@ -227,14 +189,17 @@ fn open_dm_drawer(app: &AppHandle, n: u8) -> tauri::Result<()> {
         return window.set_focus();
     }
     let url: Url = DM_URL.parse().expect("valid dm url");
-    let window = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
-        .title(format!("Tin nhắn - {}", account_label(app, n)))
+    let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
+        .title(dm_title(app, n))
         .inner_size(420.0, 780.0)
         .min_inner_size(360.0, 520.0)
-        .user_agent(MOBILE_USER_AGENT)
-        .profile_identifier(store_id(n))
-        .on_document_title_changed(notify::watcher(n))
-        .build()?;
+        .profile_identifier(store::store_id(n))
+        .initialization_script(account_init_script(n, "dm"))
+        .on_document_title_changed(notify::watcher(n));
+    if let Some(ua) = platform::mobile_user_agent() {
+        builder = builder.user_agent(ua);
+    }
+    let window = builder.build()?;
 
     // Dock cleanly beside the right edge of the main account window when available.
     if let Some(main) = app.get_webview_window(&format!("account-{n}")) {
@@ -251,124 +216,87 @@ fn open_dm_drawer(app: &AppHandle, n: u8) -> tauri::Result<()> {
     Ok(())
 }
 
-fn open_account(app: &AppHandle, n: u8) -> tauri::Result<()> {
+pub fn open_dm_drawer_async(app: &AppHandle, n: u8) -> Result<(), String> {
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        if let Err(e) = open_dm_drawer_now(&handle, n) {
+            eprintln!("failed to open DM drawer for account {n}: {e}");
+        }
+    })
+    .map_err(|e| e.to_string())
+}
+
+pub fn open_account(app: &AppHandle, n: u8) -> tauri::Result<()> {
     let label = format!("account-{n}");
     if let Some(window) = app.get_webview_window(&label) {
         window.show()?;
         return window.set_focus();
     }
-    let handle = app.clone();
     let url: Url = HOME.parse().expect("valid home url");
-    WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
+    let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
         .title(account_title(app, n))
         .inner_size(1280.0, 850.0)
-        .user_agent(USER_AGENT)
-        .profile_identifier(store_id(n))
-        .initialization_script(include_str!("inject.js"))
-        .on_document_title_changed(notify::watcher(n))
-        .on_navigation(move |url| match url.scheme() {
-            "gridview-dl" => {
-                download::start(handle.clone(), url.clone());
-                false
-            }
-            "gridview-user" => {
-                set_account_username(&handle, n, url);
-                false
-            }
-            "gridview-dm" => {
-                let _ = open_dm_drawer(&handle, n);
-                false
-            }
-            "gridview-acct" => {
-                handle_account_action(&handle, n, url);
-                false
-            }
-            _ => true,
-        })
-        .build()?;
+        .profile_identifier(store::store_id(n))
+        .initialization_script(account_init_script(n, "main"))
+        .on_document_title_changed(notify::watcher(n));
+    if let Some(ua) = platform::desktop_user_agent() {
+        builder = builder.user_agent(ua);
+    }
+    builder.build()?;
     Ok(())
 }
 
-fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
-    let item = |id: &str, text: &str, key: Option<&str>| MenuItem::with_id(app, id, text, true, key);
-
-    let app_menu = Submenu::with_items(
-        app,
-        "GridView",
-        true,
-        &[
-            &PredefinedMenuItem::hide(app, None)?,
-            &PredefinedMenuItem::quit(app, None)?,
-        ],
-    )?;
-    let edit = Submenu::with_items(
-        app,
-        "Sửa",
-        true,
-        &[
-            &PredefinedMenuItem::undo(app, None)?,
-            &PredefinedMenuItem::redo(app, None)?,
-            &PredefinedMenuItem::cut(app, None)?,
-            &PredefinedMenuItem::copy(app, None)?,
-            &PredefinedMenuItem::paste(app, None)?,
-            &PredefinedMenuItem::select_all(app, None)?,
-        ],
-    )?;
-    let view = Submenu::with_items(
-        app,
-        "Hiển thị",
-        true,
-        &[
-            &item("grid", "Bật/tắt lưới", Some("CmdOrCtrl+G"))?,
-            &item("bigger", "Ô lớn hơn", Some("CmdOrCtrl+="))?,
-            &item("smaller", "Ô nhỏ hơn", Some("CmdOrCtrl+-"))?,
-            &item("save", "Tải ảnh/video đang xem", Some("CmdOrCtrl+S"))?,
-            &item("home", "Trang chủ", Some("CmdOrCtrl+Shift+H"))?,
-            &item("reload", "Tải lại", Some("CmdOrCtrl+R"))?,
-        ],
-    )?;
-    let layouts = Submenu::with_items(
-        app,
-        "Bố cục",
-        true,
-        &[
-            &item("layout-square", "Vuông", Some("CmdOrCtrl+Alt+1"))?,
-            &item("layout-brief", "Gọn", Some("CmdOrCtrl+Alt+2"))?,
-            &item("layout-vertical", "Dọc", Some("CmdOrCtrl+Alt+3"))?,
-            &item("layout-horizontal", "Ngang", Some("CmdOrCtrl+Alt+4"))?,
-        ],
-    )?;
-    let accounts = Submenu::new(app, "Tài khoản", true)?;
-    for n in 1..=account_count(app) {
-        accounts.append(&item(
-            &format!("account-{n}"),
-            &account_label(app, n),
-            Some(&format!("CmdOrCtrl+{n}")),
-        )?)?;
-    }
-    accounts.append(&PredefinedMenuItem::separator(app)?)?;
-    accounts.append(&item("add", "Thêm tài khoản", None)?)?;
-
-    let help = Submenu::with_items(
-        app,
-        "Trợ giúp",
-        true,
-        &[&item("diagnose", "Báo cáo chẩn đoán", None)?],
-    )?;
-
-    Menu::with_items(app, &[&app_menu, &edit, &view, &layouts, &accounts, &help])
+pub fn open_account_async(app: &AppHandle, n: u8) -> Result<(), String> {
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        if let Err(e) = open_account(&handle, n) {
+            eprintln!("failed to open account {n}: {e}");
+        }
+    })
+    .map_err(|e| e.to_string())
 }
 
-fn add_account(app: &AppHandle) -> tauri::Result<()> {
+pub fn add_account(app: &AppHandle) -> tauri::Result<()> {
     let n = account_count(app);
-    if n >= MAX_ACCOUNTS {
+    if n >= store::MAX_ACCOUNTS {
         return Ok(());
     }
     save_count(app, n + 1)?;
-    app.set_menu(build_menu(app)?)?;
+    refresh_menu(app);
     open_account(app, n + 1)?;
-    push_accounts_state(app);
+    let _ = app.emit("rocket://accounts-updated", accounts_json(app, n + 1));
     Ok(())
+}
+
+pub fn add_account_async(app: &AppHandle) -> Result<(), String> {
+    let n = account_count(app);
+    if n >= store::MAX_ACCOUNTS {
+        return Ok(());
+    }
+    let next = n + 1;
+    save_count(app, next).map_err(|e| e.to_string())?;
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        refresh_menu(&handle);
+        if let Err(e) = open_account(&handle, next) {
+            eprintln!("failed to open new account {next}: {e}");
+        }
+        let _ = handle.emit("rocket://accounts-updated", accounts_json(&handle, next));
+    })
+    .map_err(|e| e.to_string())
+}
+
+fn focused_account_id(app: &AppHandle) -> u8 {
+    app.webview_windows()
+        .into_iter()
+        .find(|(_, w)| w.is_focused().unwrap_or(false))
+        .and_then(|(label, _)| {
+            label
+                .strip_prefix("account-")
+                .or_else(|| label.strip_prefix("dm-"))
+                .and_then(|s| s.parse::<u8>().ok())
+        })
+        .unwrap_or(1)
 }
 
 fn on_menu(app: &AppHandle, id: &str) -> tauri::Result<()> {
@@ -378,7 +306,16 @@ fn on_menu(app: &AppHandle, id: &str) -> tauri::Result<()> {
     if let Some(n) = id.strip_prefix("account-").and_then(|s| s.parse().ok()) {
         return open_account(app, n);
     }
+    if id == "settings" {
+        let _ = commands::open_utility_window_async(app, "settings".to_string(), None, focused_account_id(app));
+        return Ok(());
+    }
+    if id == "downloads" {
+        let _ = commands::open_utility_window_async(app, "downloads".to_string(), None, focused_account_id(app));
+        return Ok(());
+    }
     let script = match id {
+        "discreet" => "window.__rocket?.toggleDiscreet?.() ?? window.__gridview?.toggleDiscreet?.()",
         "grid" => "window.__gridview?.toggle()",
         "layout-square" => "window.__gridview?.layout('square')",
         "layout-brief" => "window.__gridview?.layout('brief')",
@@ -406,20 +343,73 @@ fn main() {
     tauri::Builder::default()
         .manage(AccountNames::default())
         .manage(notify::UnreadCounts::default())
+        .manage(download::DownloadManager::new())
+        .manage(commands::RetainedMediaPool::new())
+        .manage(recording::RecordingManager::new())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        .invoke_handler(tauri::generate_handler![
+            commands::get_settings,
+            commands::get_settings_store,
+            commands::save_settings_state,
+            commands::set_account_quick_state,
+            commands::update_profile_quick,
+            commands::open_utility_window,
+            commands::open_dm_drawer,
+            commands::account_action,
+            commands::set_account_username,
+            commands::enqueue_downloads,
+            commands::list_downloads,
+            commands::retry_download,
+            commands::delete_download,
+            commands::clear_downloads,
+            commands::reveal_in_folder,
+            commands::pick_download_dir,
+            commands::get_cache_stats,
+            commands::clean_cache,
+            commands::wipe_webview_data,
+            commands::retain_dm_message,
+            commands::list_retained_dms,
+            commands::delete_retained_dm,
+            commands::clear_retained_dms,
+            commands::export_settings,
+            commands::import_settings,
+            commands::export_diagnostics,
+            commands::get_platform_info,
+            commands::check_ffmpeg,
+            commands::list_watch_profiles,
+            commands::upsert_watch_profile,
+            commands::delete_watch_profile,
+            commands::trigger_watch_check,
+            commands::watch_report_items,
+            commands::start_call_recording,
+            commands::append_call_recording_chunk,
+            commands::finish_call_recording,
+            commands::list_call_recordings,
+            commands::delete_call_recording,
+            commands::remux_call_recording_mp4,
+        ])
         .setup(|app| {
             let handle = app.handle();
-            let count = account_count(handle);
+            let data_dir = handle.path().app_data_dir()?;
+            let app_store = store::AppStore::open(data_dir.clone(), &detect_os_lang());
+            if let Ok(settings) = app_store.settings.lock() {
+                commands::allow_settings_asset_dirs(handle, &settings);
+            }
+            handle.manage(app_store);
+            handle.manage(watch::WatchScheduler::start(handle.clone()));
+
+            let (_count, names) = store::migrate_legacy_accounts(&data_dir);
             if let Some(state) = handle.try_state::<AccountNames>() {
                 if let Ok(mut map) = state.0.lock() {
-                    for n in 1..=count {
-                        if let Some(name) = load_saved_username(handle, n) {
-                            map.insert(n, name);
-                        }
+                    for (n, name) in names {
+                        map.insert(n, name);
                     }
                 }
             }
-            handle.set_menu(build_menu(handle)?)?;
+            if platform::should_set_global_menu() {
+                handle.set_menu(build_menu(handle)?)?;
+            }
             open_account(handle, 1)?;
             Ok(())
         })
@@ -429,7 +419,7 @@ fn main() {
             }
         })
         .run(tauri::generate_context!())
-        .expect("failed to run GridView");
+        .expect("failed to run Rocket");
 }
 
 #[cfg(test)]
@@ -437,51 +427,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn validates_instagram_usernames() {
-        assert_eq!(valid_username("tran_long.20"), Some("tran_long.20".into()));
-        assert_eq!(valid_username("@hello"), Some("hello".into()));
-        assert_eq!(valid_username(""), None);
-        assert_eq!(valid_username("bad name"), None);
-        assert_eq!(valid_username("../evil"), None);
-        assert_eq!(valid_username(&"a".repeat(31)), None);
+    fn account_init_script_sets_globals_before_bundle() {
+        let main_js = account_init_script(3, "main");
+        assert!(main_js.starts_with("window.__ROCKET_ACCOUNT_ID = 3; window.__ROCKET_WINDOW_KIND = \"main\";\n"));
+        assert!(main_js.contains("__ROCKET_TOKENS_CSS"));
+
+        let dm_js = account_init_script(2, "dm");
+        assert!(dm_js.starts_with("window.__ROCKET_ACCOUNT_ID = 2; window.__ROCKET_WINDOW_KIND = \"dm\";\n"));
+        assert!(dm_js.contains("RocketI18n"));
+        assert!(dm_js.contains("RocketTabBar"));
     }
 
     #[test]
-    fn parses_username_url() {
-        let mut url = Url::parse("gridview-user://set").unwrap();
-        url.query_pairs_mut().append_pair("u", "grid.user_1");
-        assert_eq!(parse_username_url(&url), Some("grid.user_1".into()));
-
-        let mut bad = Url::parse("gridview-user://set").unwrap();
-        bad.query_pairs_mut().append_pair("u", "bad<script>");
-        assert_eq!(parse_username_url(&bad), None);
-    }
-
-    #[test]
-    fn parses_account_actions() {
-        assert_eq!(
-            parse_account_action(&Url::parse("gridview-acct://list").unwrap()),
-            Some(AccountAction::List)
-        );
-        assert_eq!(
-            parse_account_action(&Url::parse("gridview-acct://add").unwrap()),
-            Some(AccountAction::Add)
-        );
-        assert_eq!(
-            parse_account_action(&Url::parse("gridview-acct://switch?id=2").unwrap()),
-            Some(AccountAction::Switch(2))
-        );
-        assert_eq!(
-            parse_account_action(&Url::parse("gridview-acct://switch?id=0").unwrap()),
-            None
-        );
-        assert_eq!(
-            parse_account_action(&Url::parse("gridview-acct://switch?id=99").unwrap()),
-            None
-        );
-        assert_eq!(
-            parse_account_action(&Url::parse("gridview-acct://unknown").unwrap()),
-            None
-        );
+    fn uses_legacy_store_id_layout() {
+        assert_eq!(store::store_id(1), *b"gridview-acct-0\x01");
+        assert_eq!(store::store_id(9), *b"gridview-acct-0\x09");
     }
 }

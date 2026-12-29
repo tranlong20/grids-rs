@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-clear-retained-dms"
+description = "Enables the clear_retained_dms command without any pre-configured scope."
+commands.allow = ["clear_retained_dms"]
+
+[[permission]]
+identifier = "deny-clear-retained-dms"
+description = "Denies the clear_retained_dms command without any pre-configured scope."
+commands.deny = ["clear_retained_dms"]

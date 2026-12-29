@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-trigger-watch-check"
+description = "Enables the trigger_watch_check command without any pre-configured scope."
+commands.allow = ["trigger_watch_check"]
+
+[[permission]]
+identifier = "deny-trigger-watch-check"
+description = "Denies the trigger_watch_check command without any pre-configured scope."
+commands.deny = ["trigger_watch_check"]

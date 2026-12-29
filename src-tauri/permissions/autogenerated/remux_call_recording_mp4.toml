@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-remux-call-recording-mp4"
+description = "Enables the remux_call_recording_mp4 command without any pre-configured scope."
+commands.allow = ["remux_call_recording_mp4"]
+
+[[permission]]
+identifier = "deny-remux-call-recording-mp4"
+description = "Denies the remux_call_recording_mp4 command without any pre-configured scope."
+commands.deny = ["remux_call_recording_mp4"]

@@ -1,0 +1,110 @@
+@font-face {
+  font-family: "Inter";
+  src: url("../fonts/Inter-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../fonts/JetBrainsMono-Variable.woff2") format("woff2");
+  font-weight: 100 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --rk-ig-grad: linear-gradient(90deg, #8134af 0%, #dd2a7b 42%, #feda77 100%);
+  --rk-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --rk-font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, "JetBrains Mono", Monaco, Consolas, monospace;
+  --rk-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --rk-scale: 1;
+  --rk-radius-popover: 22px;
+  --rk-radius-card: 16px;
+  --rk-radius-btn: 10px;
+  --rk-blur: blur(28px) saturate(180%);
+}
+
+:root,
+[data-theme="light"] {
+  --rk-bg: #f2f2f7;
+  --rk-surface: #ffffff;
+  --rk-surface-raised: #f7f8fb;
+  --rk-ink: #16151d;
+  --rk-ink-2: #3c3f4a;
+  --rk-muted: #5d6675;
+  --rk-line: rgba(22, 21, 29, 0.12);
+  --rk-glass: rgba(255, 255, 255, 0.78);
+  --rk-glass-strong: rgba(255, 255, 255, 0.92);
+  --rk-accent: #F99131;
+  --rk-accent-hover: #e57b1b;
+  --rk-accent-soft: rgba(249, 145, 49, 0.16);
+  --rk-danger: #ea4f5e;
+  --rk-danger-strong: #e73527;
+  --rk-info: #2f69b7;
+  --rk-rim: rgba(0, 0, 0, 0.08);
+  --rk-shadow: 0 18px 55px rgba(21, 24, 34, 0.16);
+}
+
+[data-theme="dark"] {
+  --rk-bg: #101116;
+  --rk-surface: #181a22;
+  --rk-surface-raised: #222530;
+  --rk-ink: #f3f5f8;
+  --rk-ink-2: #c5cbd6;
+  --rk-muted: #a7afbf;
+  --rk-line: rgba(255, 255, 255, 0.13);
+  --rk-glass: rgba(24, 26, 34, 0.78);
+  --rk-glass-strong: rgba(24, 26, 34, 0.92);
+  --rk-accent: #F99131;
+  --rk-accent-hover: #f7a455;
+  --rk-accent-soft: rgba(249, 145, 49, 0.20);
+  --rk-danger: #ff6b7a;
+  --rk-danger-strong: #ff6b7a;
+  --rk-info: #8bbcff;
+  --rk-rim: rgba(255, 255, 255, 0.22);
+  --rk-shadow: 0 22px 60px rgba(0, 0, 0, 0.52);
+}
+
+[data-theme="oled"] {
+  --rk-bg: #000000;
+  --rk-surface: #0c0c0e;
+  --rk-surface-raised: #16161a;
+  --rk-ink: #ffffff;
+  --rk-ink-2: #d1d5db;
+  --rk-muted: #8e95a2;
+  --rk-line: rgba(255, 255, 255, 0.16);
+  --rk-glass: rgba(12, 12, 14, 0.82);
+  --rk-glass-strong: rgba(12, 12, 14, 0.94);
+  --rk-accent: #f47b20;
+  --rk-accent-hover: #F99131;
+  --rk-accent-soft: rgba(244, 123, 32, 0.22);
+  --rk-danger: #ff6b7a;
+  --rk-danger-strong: #ff6b7a;
+  --rk-info: #8bbcff;
+  --rk-rim: rgba(255, 255, 255, 0.22);
+  --rk-shadow: 0 22px 60px rgba(0, 0, 0, 0.72);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root,
+  [data-theme="light"],
+  [data-theme="dark"],
+  [data-theme="oled"] {
+    --rk-glass: var(--rk-surface);
+    --rk-glass-strong: var(--rk-surface);
+    --rk-blur: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

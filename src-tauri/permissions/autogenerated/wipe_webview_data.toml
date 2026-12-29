@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-wipe-webview-data"
+description = "Enables the wipe_webview_data command without any pre-configured scope."
+commands.allow = ["wipe_webview_data"]
+
+[[permission]]
+identifier = "deny-wipe-webview-data"
+description = "Denies the wipe_webview_data command without any pre-configured scope."
+commands.deny = ["wipe_webview_data"]

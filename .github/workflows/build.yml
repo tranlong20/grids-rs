@@ -4,19 +4,28 @@ on:
     branches: [main]
     paths-ignore: ['**.md', 'docs/**']
   workflow_dispatch:
+concurrency:
+  group: build-macos-intel-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   dmg:
     runs-on: macos-26-intel
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: macos-intel-tauri
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - run: node --test tests/*.test.mjs
       - run: cargo test --manifest-path src-tauri/Cargo.toml
       - run: npx --yes @tauri-apps/cli@2 build --target x86_64-apple-darwin
       - uses: actions/upload-artifact@v4
